@@ -2788,16 +2788,62 @@ const m3$ = (id) => document.getElementById(id);
 function m3Glow(rgb0, rgb1) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
   g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.08, 'rgba(255,255,255,1)'); g.addColorStop(0.18, `rgba(${rgb0},0.95)`); g.addColorStop(0.36, `rgba(${rgb1},0.5)`); g.addColorStop(0.62, `rgba(${rgb1},0.14)`); g.addColorStop(1, `rgba(${rgb1},0)`);
   x.fillStyle = g; x.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+function m3Tex(draw, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h || w; draw(c.getContext('2d'), w, h || w); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+const M3SPK = {};   // light spikes: 4 long sharp rays + 4 faint short ones, painted once per colour
+function m3Spikes(rgb) { return M3SPK[rgb] || (M3SPK[rgb] = m3Tex((x, W) => { const m = W / 2; x.translate(m, m); x.globalCompositeOperation = 'lighter';
+  const ray = (len, wd, a, al) => { x.save(); x.rotate(a); const g = x.createLinearGradient(-len, 0, len, 0); g.addColorStop(0, `rgba(${rgb},0)`); g.addColorStop(0.5, `rgba(255,255,255,${al})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = g; x.beginPath(); x.moveTo(-len, 0); x.lineTo(0, -wd); x.lineTo(len, 0); x.lineTo(0, wd); x.closePath(); x.fill(); x.restore(); };
+  ray(m, 3.2, 0, 0.95); ray(m, 3.2, Math.PI / 2, 0.95); ray(m * 0.55, 1.6, Math.PI / 4, 0.4); ray(m * 0.55, 1.6, -Math.PI / 4, 0.4);
+  const g = x.createRadialGradient(0, 0, 0, 0, 0, m * 0.22); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(-m, -m, W, W); }, 256)); }
+const M3STK = {};   // a wide, thin lens streak through the sun (the way a camera sees a very bright light)
+function m3Streak(rgb) { return M3STK[rgb] || (M3STK[rgb] = m3Tex((x, W, H) => { const g = x.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2); g.addColorStop(0, 'rgba(255,255,255,0.85)'); g.addColorStop(0.25, `rgba(${rgb},0.4)`); g.addColorStop(1, `rgba(${rgb},0)`);
+  x.setTransform(1, 0, 0, H / W, 0, H / 2 - H * H / W / 2); x.fillStyle = g; x.fillRect(0, 0, W, W); }, 256, 32)); }
+const M3COR = {};   // the corona: many thin flames of different lengths round the core
+function m3Corona(rgb) { return M3COR[rgb] || (M3COR[rgb] = m3Tex((x, W) => { const m = W / 2; let sd = 77; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647; x.translate(m, m); x.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 140; i++) { const a = rnd() * 6.2832, l = m * (0.3 + rnd() * rnd() * 0.68), w = 0.8 + rnd() * 2.2; x.save(); x.rotate(a); const g = x.createLinearGradient(0, 0, l, 0); g.addColorStop(0, `rgba(${rgb},0.22)`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(0, -w / 2, l, w); x.restore(); }
+  const g = x.createRadialGradient(0, 0, 0, 0, 0, m); g.addColorStop(0, 'rgba(255,255,255,0.6)'); g.addColorStop(0.2, `rgba(${rgb},0.3)`); g.addColorStop(0.6, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(-m, -m, W, W); }, 256)); }
 function m3Build() { if (M3.built) return; M3.built = true;
   const cv = m3$('m3c'); let r; try { r = new THREE.WebGLRenderer({ canvas: cv, antialias: !WEAK_DEV, powerPreference: 'low-power' }); } catch (e) { M3.bad = true; return; }
   r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0x020206, 1); M3.r = r;
   const sc = new THREE.Scene(); M3.sc = sc; M3.cam = new THREE.PerspectiveCamera(45, 1, 2, 9000);
-  // the painted nebula far below the stars: it moves slower than they do when you drag, so the map has depth
-  const nt = new THREE.TextureLoader().load('nebula_map.webp', () => { M3.dirty = true; });   // raw colours: the shader writes them straight to the screen
-  const neb = new THREE.Mesh(new THREE.PlaneGeometry(9000, 5000), new THREE.ShaderMaterial({ uniforms: { map: { value: nt } }, vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: 'precision mediump float; uniform sampler2D map; varying vec2 vU; void main(){ vec2 q = (vU - .5) * 2.; float f = smoothstep(1., .55, max(abs(q.x), abs(q.y))); gl_FragColor = vec4(texture2D(map, vU).rgb * .42 * f, 1.); }',
-    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));   // its edges fade away, so no border ever shows
-  neb.rotation.x = -Math.PI / 2; neb.position.y = -900; neb.renderOrder = -10; sc.add(neb);
+  /* the sky: a nebula painted ONCE by the graphics chip into a cube that surrounds the camera (scene background). no flat picture to stretch or smear:
+     it looks right from straight above (galaxy) and from any tilt inside a system, and after that one painting it costs a single cheap background pass */
+  { const nsc = new THREE.Scene(), nm = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: 'precision highp float; varying vec3 vP;' + SNOISE + `
+        float fbm(vec3 p){ float f = 0., a = .5; for (int i = 0; i < 6; i++){ f += a * snoise(p); p = p * 2.07 + vec3(3.1, 1.7, 5.3); a *= .5; } return f; }
+        float h3(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+        void main(){ vec3 p = normalize(vP);
+          // where the clouds are: a wide band across the sky, broken up so it never looks like a stripe
+          float band = smoothstep(.0, .75, exp(-pow(dot(p, normalize(vec3(.95, .18, .55))) * 1.5 + .45 * snoise(p * 1.1), 2.)));
+          vec3 q = vec3(fbm(p * 1.3), fbm(p * 1.3 + 5.2), fbm(p * 1.3 + 9.7));
+          float n = fbm(p * 2.0 + q * 1.8) * .5 + .5;                         // cloud density (curled by the warp above)
+          float d = n * (.14 + .9 * band) - .43;
+          float body = smoothstep(-.24, .4, d);                                   // soft, airy edges
+          float rim = smoothstep(-.05, .05, d) * (1. - smoothstep(.05, .24, d));    // a brighter fringe where each cloud thins out
+          float hole = smoothstep(.5, .86, fbm(p * 3.6 + 1.7) * .5 + .5);          // dark gaps inside the clouds (soft edged)
+          float core = smoothstep(.14, .45, d) * (fbm(p * 2.8 - q) * .5 + .5);     // the thickest parts glow cooler, toward turquoise
+          float mot = fbm(p * 4.6 + q * 1.4) * .5 + .5, gr = fbm(p * 24.) * .5 + .5;   // softer, larger mottling (airy clouds, not marble)  // mottled, grainy inside (never a flat fill)
+          float dens = body * (.58 + .5 * mot) * (.85 + .3 * gr);   // big smooth cloud shapes first, gentle mottling second
+          // one colour ramp, measured from the reference picture: near-black -> dark blue-grey -> blue -> bright blue -> pale blue (never a pure neon blue)
+          float t = .05 + .17 * smoothstep(.05, .7, band) * (.55 + .45 * gr) * (.6 + .4 * mot) + .27 * dens + .4 * rim * (.45 + .55 * mot) + .42 * pow(dens, 3.);   // a dark grainy haze between the clouds (never pure black there)   // bright vivid edges and glowing cores
+          t *= 1. - .85 * hole * body; t = clamp(t, 0., 1.); t = mix(t, t * t * (3. - 2. * t), .45); t += (h3(floor(p * 900.)) - .5) * .09 * body; t = clamp(pow(max(t, 0.), 1.3), 0., 1.);   // fine grain (vivid blue specks with dark between), then the tone curve   // tone curve: middle tones down into the dark blues, highlights kept   // more contrast: deep voids, bright edges, fewer flat middle tones
+          vec3 c = mix(vec3(6., 6., 9.), vec3(15., 18., 34.), smoothstep(.0, .22, t));
+          c = mix(c, vec3(20., 32., 88.), smoothstep(.22, .40, t));
+          c = mix(c, vec3(30., 52., 152.), smoothstep(.40, .58, t));
+          c = mix(c, vec3(48., 86., 208.), smoothstep(.58, .76, t));
+          c = mix(c, vec3(110., 150., 240.), smoothstep(.76, 1., t));
+          c /= 255.;
+          c = mix(c, vec3(.22, .48, .55) * (.7 + .5 * mot), core * .6 * smoothstep(.4, .8, t));
+          { float tq = smoothstep(.56, .82, fbm(p * 1.7 + 7.3) * .5 + .5) * body * smoothstep(.25, .6, t); c = mix(c, vec3(.16, .36, .42) * (.6 + .7 * mot), tq * .55); }   // whole turquoise patches here and there   // a hint of turquoise in the densest middles
+          // star dust: very many tiny faint points inside the clouds, plus brighter small stars everywhere (more in the clouds)
+          { vec3 g = p * 420., id = floor(g), f = fract(g) - .5; float hh = h3(id); if (hh > .9 - .25 * body) { vec3 o = vec3(h3(id + 3.1), h3(id + 5.7), h3(id + 8.3)) - .5; c += vec3(.55, .7, 1.) * body * (.25 + .35 * h3(id + 1.3)) * smoothstep(.4, .0, length(f - o * .4)); } }
+          c = pow(max(c, 0.), vec3(2.2));   // written as the colours should LOOK: convert to the linear values the picture pipeline expects
+          gl_FragColor = vec4(c, 1.); }` });
+    nsc.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), nm));
+    const crt = new THREE.WebGLCubeRenderTarget(WEAK_DEV ? 384 : 768, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    crt.texture.colorSpace = THREE.SRGBColorSpace;   // the colours above are written as they should look: no conversion on the way back
+    new THREE.CubeCamera(1, 100, crt).update(r, nsc); sc.background = crt.texture; nm.dispose(); }
   // stars: our 3 systems (big), plus faint stars with no name all round them (decoration only - nothing to fly to) and a fine dust of tiny ones at several depths
   let sd = 4242; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   const PAL = [[1, 0.55, 0.42], [1, 0.82, 0.55], [0.7, 0.85, 1], [0.55, 1, 0.75], [1, 0.45, 0.5], [0.85, 0.6, 1], [1, 1, 0.9], [0.6, 0.95, 1]];
@@ -2805,17 +2851,21 @@ function m3Build() { if (M3.built) return; M3.built = true;
   M3POS.forEach(([x, z], k) => { const s = SUNMAP[k] || SUNMAP[0], c = s[0].split(',').map((n) => n / 255); P.push(x, 0, z); C.push(...c.map((v, j) => Math.min(1, v * 0.55 + (s[1].split(',')[j] / 255) * 0.45))); Z.push(92); });   // our systems: bigger, in their sun's own colours
   for (let i = 0; i < 70; i++) { let x, z, ok, t = 0; do { x = (rnd() * 2 - 1) * 1500; z = (rnd() * 2 - 1) * 850; ok = M3POS.every(([a, b]) => Math.hypot(a - x, b - z) > 150) && deco.every(([a, b]) => Math.hypot(a - x, b - z) > 95); } while (!ok && ++t < 30);
     if (!ok) continue; deco.push([x, z]); const c = PAL[(rnd() * PAL.length) | 0], big = rnd() < 0.12; P.push(x, 0, z); C.push(...c); Z.push(big ? 34 + rnd() * 26 : 12 + rnd() * 16); }
-  for (let i = 0; i < 420; i++) { P.push((rnd() * 2 - 1) * 2600, -60 - rnd() * 700, (rnd() * 2 - 1) * 1500); const w = 0.5 + rnd() * 0.5; C.push(w, w, w * (0.9 + rnd() * 0.2)); Z.push(3 + rnd() * 5); }
+  for (let i = 0; i < 4800; i++) { P.push((rnd() * 2 - 1) * 3000, -40 - rnd() * 800, (rnd() * 2 - 1) * 1700); const w = 0.45 + Math.pow(rnd(), 2.2) * 0.55, t = rnd(); C.push(w * (t < 0.7 ? 0.86 : 1), w * (t < 0.7 ? 0.92 : 1), w); Z.push(8 + Math.pow(rnd(), 3) * 22); }   // sharp small stars: white and blue-white, mostly faint, some bright   // a fine dust of stars at many depths, mostly faint, a few bright
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('size', new THREE.Float32BufferAttribute(Z, 1));
   M3.su = { value: 900 };
   const stars = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uS: M3.su },
     vertexShader: 'attribute float size; attribute vec3 color; varying vec3 vC; uniform float uS; void main(){ vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_PointSize = max(1.5, size * uS / -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'precision mediump float; varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5) * 2.; if (r > 1.) discard; float core = exp(-r * r * 22.), halo = exp(-r * r * 4.) * .6; gl_FragColor = vec4((vC * halo + mix(vC, vec3(1.), .75) * core) * (1. - r * r), 1.); }',
+    fragmentShader: 'precision mediump float; varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5) * 2.; if (r > 1.) discard; float core = exp(-r * r * 30.), halo = exp(-r * r * 5.) * .55; gl_FragColor = vec4((vC * halo + mix(vC, vec3(1.), .75) * core) * (1. - r * r), 1.); }',
     blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
   stars.frustumCulled = false; sc.add(stars); M3.stars = stars;
   // the network: faint lines from each nameless star to its nearest neighbours, and the stargate links between our systems a little brighter
   const L = [], LC = [], all = deco.concat(M3POS), seen = new Set();
-  deco.forEach(([x, z], i) => { all.map((q, j) => [Math.hypot(q[0] - x, q[1] - z), j]).sort((a, b) => a[0] - b[0]).slice(1, 3).forEach(([d, j]) => { if (j >= deco.length) return; const key = Math.min(i, j) + '-' + Math.max(i, j); if (seen.has(key) || d > 420) return; seen.add(key); L.push(x, 0, z, all[j][0], 0, all[j][1]); LC.push(0.16, 0.17, 0.22, 0.16, 0.17, 0.22); }); });
+  deco.forEach(([x, z], i) => { all.map((q, j) => [Math.hypot(q[0] - x, q[1] - z), j]).sort((a, b) => a[0] - b[0]).slice(1, 3).forEach(([d, j]) => { if (j >= deco.length) return; const key = Math.min(i, j) + '-' + Math.max(i, j); if (seen.has(key) || d > 420) return; seen.add(key); L.push(x, 0, z, all[j][0], 0, all[j][1]); LC.push(0.12, 0.13, 0.17, 0.12, 0.13, 0.17); }); });
+  M3.gal = new THREE.Group(); M3POS.forEach(([x, z], k) => { const S0 = SUNMAP[k] || SUNMAP[0];
+    const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: m3Glow(S0[0], S0[1]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55, toneMapped: false })); h.scale.set(150, 150, 1); h.position.set(x, 0, z); M3.gal.add(h);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: m3Spikes(S0[0]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.85, toneMapped: false })); sp.scale.set(120, 120, 1); sp.position.set(x, 0, z); M3.gal.add(sp); });
+  sc.add(M3.gal);
   M3.linkAt = L.length / 3;
   for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) { L.push(M3POS[a][0], 0, M3POS[a][1], M3POS[b][0], 0, M3POS[b][1]); LC.push(0.5, 0.55, 0.65, 0.5, 0.55, 0.65); }
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(L, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(LC, 3));
@@ -2843,31 +2893,44 @@ function m3Orrery(k) { if (M3.orrK === k) return; if (M3.orr) { M3.sc.remove(M3.
   for (const id in M3.lbl) if (id.charAt(0) === 'p') M3.lbl[id].style.display = 'none';
   M3.orrK = k; const G = new THREE.Group(), [ox, oz] = M3POS[k]; G.position.set(ox, 0, oz); const S0 = SUNMAP[k] || SUNMAP[0];
   const glow = m3Glow(S0[0], S0[1]);
-  const sp = (s, o) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: o, toneMapped: false })); m.scale.set(s, s, 1); G.add(m); return m; };
-  sp(150, 0.85); sp(46, 1);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(5, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); G.add(core);   // hides what passes behind the sun
-  // orbits: a soft glowing band (one mesh for all of them) and a crisp twin line (one line set for all of them)
-  const orbs = ORB[k], RP = [], RA = [], LP = [];
-  orbs.forEach((o) => { const R = M3OR * o.r, w = 2.4, N = 96;
-    for (let i = 0; i < N; i++) { const a0 = i / N * 6.2832, a1 = (i + 1) / N * 6.2832, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const q = [[c0 * (R - w), s0 * (R - w)], [c0 * (R + w), s0 * (R + w)], [c1 * (R + w), s1 * (R + w)], [c1 * (R - w), s1 * (R - w)]];
-      for (const j of [0, 1, 2, 0, 2, 3]) { RP.push(q[j][0], 0, q[j][1]); RA.push(R); }
-      for (const m of [1, 1.025]) LP.push(c0 * R * m, 0, s0 * R * m, c1 * R * m, 0, s1 * R * m); } });
-  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(RP, 3)); bg.setAttribute('aR', new THREE.Float32BufferAttribute(RA, 1));
-  G.add(new THREE.Mesh(bg, new THREE.ShaderMaterial({ vertexShader: 'attribute float aR; varying float vR; varying vec2 vP; void main(){ vR = aR; vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: 'precision mediump float; varying float vR; varying vec2 vP; void main(){ float d = (length(vP) - vR) / 2.4; gl_FragColor = vec4(vec3(.32, .78, 1.) * exp(-d * d * 3.) * .55, 1.); }',
-    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })));
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(LP, 3));
-  G.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xbff0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })));
+  const sp = (tex, sx, sy, o) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: o, toneMapped: false })); m.scale.set(sx, sy, 1); G.add(m); return m; };
+  // the sun, in layers: a wide warm light, a bright corona of flames, sharp light spikes, a lens streak and a white-hot core
+  sp(glow, 190, 190, 0.7); sp(glow, 60, 60, 1); sp(m3Corona(S0[1]), 46, 46, 1); sp(m3Spikes(S0[0]), 120, 120, 0.9); sp(m3Streak(S0[1]), 210, 13, 0.75);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(4.2, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); G.add(core);   // hides what passes behind the sun
+  // its light spread over the plane of the orbits (brightest near the sun, gone at the edge)
+  { const d = new THREE.Mesh(new THREE.CircleGeometry(M3OR * 1.15, 64), new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(...S0[1].split(',').map((n) => n / 255)) } },
+      vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: `precision mediump float; uniform vec3 c; varying vec2 vP; void main(){ float r = length(vP) / ${(M3OR * 1.15).toFixed(1)}; gl_FragColor = vec4(c * (exp(-r * r * 6.) * .30 + (1. - smoothstep(.0, 1., r)) * .05), 1.); }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); d.rotation.x = -Math.PI / 2; G.add(d); }
+  // orbits: thin silver lines (a sharp one and a faint twin), the far half dimmer than the near half; the outermost orbit gets a ring of tick marks like a dial
+  const orbs = ORB[k], LP = [], LA = []; let outR = 0;
+  const circ = (R, al, N, dash) => { for (let i = 0; i < N; i++) { if (dash && i % 2) continue; const a0 = i / N * 6.2832, a1 = (i + 1) / N * 6.2832; LP.push(Math.cos(a0) * R, 0, Math.sin(a0) * R, Math.cos(a1) * R, 0, Math.sin(a1) * R); LA.push(al, al); } };
+  orbs.forEach((o) => { const R = M3OR * o.r; outR = Math.max(outR, R); circ(R, 0.95, 128); circ(R * 1.022, 0.32, 128); });
+  { const R0 = outR * 1.075; for (let i = 0; i < 144; i++) { const a = i / 144 * 6.2832, maj = i % 12 === 0, l = maj ? 2.6 : 1.1, c = Math.cos(a), sn = Math.sin(a); LP.push(c * R0, 0, sn * R0, c * (R0 + l), 0, sn * (R0 + l)); LA.push(maj ? 0.55 : 0.28, maj ? 0.55 : 0.28); }
+    circ(R0, 0.22, 144); circ(outR * 1.14, 0.18, 96, true); }
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(LP, 3)); lg.setAttribute('al', new THREE.Float32BufferAttribute(LA, 1));
+  G.add(new THREE.LineSegments(lg, new THREE.ShaderMaterial({ uniforms: { uR: { value: outR } },
+    vertexShader: 'attribute float al; uniform float uR; varying float vA; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.); float s = length(modelMatrix[0].xyz); vA = al * (.42 + .58 * clamp((mv.z - c.z) / (uR * s) * .5 + .5, 0., 1.)); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'precision mediump float; varying float vA; void main(){ gl_FragColor = vec4(vec3(.8, .9, 1.) * vA, 1.); }',
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false })));
+  // a faint soft glow along each orbit line (much gentler than before)
+  { const RP = [], RA = []; orbs.forEach((o) => { const R = M3OR * o.r, w = 1.3, N = 96; for (let i = 0; i < N; i++) { const a0 = i / N * 6.2832, a1 = (i + 1) / N * 6.2832, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const q = [[c0 * (R - w), s0 * (R - w)], [c0 * (R + w), s0 * (R + w)], [c1 * (R + w), s1 * (R + w)], [c1 * (R - w), s1 * (R - w)]]; for (const j of [0, 1, 2, 0, 2, 3]) { RP.push(q[j][0], 0, q[j][1]); RA.push(R); } } });
+    const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(RP, 3)); bg.setAttribute('aR', new THREE.Float32BufferAttribute(RA, 1));
+    G.add(new THREE.Mesh(bg, new THREE.ShaderMaterial({ vertexShader: 'attribute float aR; varying float vR; varying vec2 vP; void main(){ vR = aR; vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: 'precision mediump float; varying float vR; varying vec2 vP; void main(){ float d = (length(vP) - vR) / 1.3; gl_FragColor = vec4(vec3(.4, .7, 1.) * exp(-d * d * 3.) * .16, 1.); }',
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }))); }
   // planets: their own painted surfaces on small globes, lit from the sun (a plain lit-from-one-side shader, no scene lights)
   const pm = (tex) => new THREE.ShaderMaterial({ uniforms: { map: { value: tex } }, vertexShader: 'varying vec2 vU; varying vec3 vN; varying vec3 vW; void main(){ vU = uv; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: 'precision mediump float; uniform sampler2D map; uniform vec3 sunP; varying vec2 vU; varying vec3 vN; varying vec3 vW; void main(){ vec3 L = normalize(sunP - vW); float d = max(dot(normalize(vN), L), 0.); vec3 c = texture2D(map, vU).rgb; gl_FragColor = vec4(c * (.34 + .9 * d), 1.); }' });
+    fragmentShader: `precision mediump float; uniform sampler2D map; uniform vec3 sunP; uniform vec3 atm; varying vec2 vU; varying vec3 vN; varying vec3 vW; void main(){ vec3 N = normalize(vN), L = normalize(sunP - vW), V = normalize(cameraPosition - vW); float nl = dot(N, L), d = smoothstep(-.12, .55, nl);   // a soft day/night edge
+      vec3 c = texture2D(map, vU).rgb * (.1 + 1.12 * d); float rim = pow(1. - max(dot(N, V), 0.), 2.6); c += atm * rim * (.22 + .95 * smoothstep(-.3, .4, nl));   // thin glowing atmosphere round the edge
+      c += vec3(1., .97, .9) * pow(max(dot(reflect(-L, N), V), 0.), 28.) * .22 * d; gl_FragColor = vec4(c, 1.); }` });
   M3.pl = [];
   orbs.forEach((o) => { const i = o.i, p = planets[i], R = M3OR * o.r, a = o.a0, src = p.img;
     let tex = src ? M3.tex[src] : null; if (src && !tex) { tex = M3.tex[src] = new THREE.TextureLoader().load(src, () => { M3.dirty = true; }); }   // raw colours (the planet shader writes them straight to the screen, so no colour conversion: they keep their real brightness)
-    let mat; if (tex) { mat = pm(tex); mat.uniforms.sunP = { value: G.position.clone() }; mat.fragmentShader = mat.fragmentShader; }
+    let mat; if (tex) { mat = pm(tex); mat.uniforms.sunP = { value: G.position.clone() }; mat.uniforms.atm = { value: new THREE.Color(...(p.atm || [0.5, 0.7, 1])) }; }
     else mat = new THREE.MeshBasicMaterial({ color: MAPC[stations[i].name] || stations[i].col });
-    const m = new THREE.Mesh(new THREE.SphereGeometry(3.2, 20, 14), mat); m.position.set(Math.cos(a) * R, 0, Math.sin(a) * R); m.rotation.y = a; G.add(m); M3.pl.push({ i, m }); });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(4.3, 36, 24), mat); m.position.set(Math.cos(a) * R, 0, Math.sin(a) * R); m.rotation.y = a; G.add(m); M3.pl.push({ i, m }); });
   // the stargate: a small glowing ring out past the last orbit, in the widest gap between planets
   { const a = gateAng(k), R = M3OR * 1.16, t = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 6, 28), new THREE.MeshBasicMaterial({ color: 0x8fe0ff, toneMapped: false })); t.position.set(Math.cos(a) * R, 0, Math.sin(a) * R); t.rotation.x = Math.PI / 2 - 0.3; G.add(t); M3.gate = t; }
   M3.sc.add(G); M3.orr = G; M3.dirty = true; }
@@ -2890,7 +2953,7 @@ function m3Frame(now) { if (!M3.r) return; const dtm = M3.lastT ? Math.min(0.05,
   else if (!M3.dirty) return;
   else if (M3.view === 'gal') m3Cam(M3.gx, M3.gz, M3H, 1.5, 0); else m3Cam(M3POS[M3.k][0], M3POS[M3.k][1], M3D, M3.pit, M3.yaw);
   if (M3.orr) { const s = Math.max(0.001, zoomK); M3.orr.scale.setScalar(s); M3.orr.visible = zoomK > 0.02; }   // the system grows out of its star as you dive in
-  M3.lines.material.opacity = 1 - zoomK; M3.lines.visible = zoomK < 0.98; M3.dirty = false; M3.r.render(M3.sc, M3.cam); m3Labels(zoomK); }
+  M3.lines.material.opacity = 1 - zoomK; M3.lines.visible = zoomK < 0.98; M3.gal.visible = zoomK < 0.9; M3.gal.children.forEach((o) => { o.material.opacity = (o.material.map === o.material.map && o.scale.x < 130 ? 0.85 : 0.55) * (1 - zoomK); }); M3.dirty = false; M3.r.render(M3.sc, M3.cam); m3Labels(zoomK); }
 const _m3v = new THREE.Vector3();
 function m3Scr(x, y, z) { _m3v.set(x, y, z).project(M3.cam); return [(_m3v.x + 1) / 2 * innerWidth, (1 - _m3v.y) / 2 * innerHeight, _m3v.z < 1]; }
 function m3Lbl(id, cls, html) { let e = M3.lbl[id]; if (!e) { e = M3.lbl[id] = document.createElement('div'); e.className = cls; m3$('m3l').appendChild(e); } if (html !== undefined && e._h !== html) { e._h = html; e.innerHTML = html; } return e; }
