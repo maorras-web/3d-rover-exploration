@@ -2963,7 +2963,7 @@ function m3Labels(zk) { const galA = clamp(1 - zk / 0.15, 0, 1), sysA = clamp((z
     m.getWorldPosition(_m3v); const wp = _m3v.clone(), [sx, sy, vis] = m3Scr(wp.x, wp.y, wp.z), [cx, cy] = m3Scr(M3.orr.position.x, 0, M3.orr.position.z);
     const behind = wp.distanceTo(M3.cam.position) > M3.orr.position.distanceTo(M3.cam.position) && Math.hypot(sx - cx, sy - cy) < 18;   // hidden behind the sun
     const sel = M3.selP === i, here = stations[i].sys === curSys && (S.mode === 'dock' ? S.station === i : nearPlanet() === i), p = planets[i];
-    m3Lbl('p' + i, 'm3p', `<i></i><span>${galEsc(stations[i].name.charAt(0) + stations[i].name.slice(1).toLowerCase())}</span>` + (sel ? `<em>${galEsc(p.lbl || PKIND[p.kind] || '')}</em>` : '') + (here ? '<small>YOU ARE HERE</small>' : ''));
+    m3Lbl('p' + i, 'm3p', `<i></i><span>${galEsc(stations[i].name.charAt(0) + stations[i].name.slice(1).toLowerCase())}</span>` + (here ? '<small>YOU ARE HERE</small>' : ''));   // only the planet's name (no 'ICE WORLD' etc.)
     e.classList.toggle('sel', sel); e.style.display = vis && !behind ? '' : 'none'; e.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)`; e.style.opacity = sysA.toFixed(2); });
   { const e = m3Lbl('gt', 'm3p m3g'); if (!inSys) e.style.display = 'none'; else { M3.gate.getWorldPosition(_m3v); const [sx, sy, vis] = m3Scr(_m3v.x, _m3v.y, _m3v.z);
     m3Lbl('gt', 'm3p m3g', '<i></i><span>Stargate</span>' + (M3.k === curSys && galDest >= 0 && galDest !== curSys ? `<em>COURSE ${galEsc(SYSTEMS[galDest])}</em>` : ''));
