@@ -2597,7 +2597,7 @@ function openShop(msg) {
   }
   updateMissHud(); document.body.classList.add('docked'); $('shop').classList.add('show');
 }
-['h', 'u', 'p', 'm', 's', 'b'].forEach(k => $('tab-' + k).addEventListener('click', () => { shopTab = k; openShop($('shop-earn').textContent); }));
+['h', 'u', 'p', 'm', 's', 'b'].forEach(k => $('tab-' + k).addEventListener('click', () => { if (k === 'p') { openMap(); return; } shopTab = k; openShop($('shop-earn').textContent); }));   // Map: the same 3-D star map as in space
 // ---- space lounge: tap a patron to hear a rumour (free), or order a drink (small credit sink) for a better tip ----
 {
   const PT = [
@@ -2825,19 +2825,13 @@ function m3Build() { if (M3.built) return; M3.built = true;
           float core = smoothstep(.14, .45, d) * (fbm(p * 2.8 - q) * .5 + .5);     // the thickest parts glow cooler, toward turquoise
           float mot = fbm(p * 4.6 + q * 1.4) * .5 + .5, gr = fbm(p * 24.) * .5 + .5;   // softer, larger mottling (airy clouds, not marble)  // mottled, grainy inside (never a flat fill)
           float dens = body * (.58 + .5 * mot) * (.85 + .3 * gr);   // big smooth cloud shapes first, gentle mottling second
-          // one colour ramp, measured from the reference picture: near-black -> dark blue-grey -> blue -> bright blue -> pale blue (never a pure neon blue)
-          float t = .05 + .17 * smoothstep(.05, .7, band) * (.55 + .45 * gr) * (.6 + .4 * mot) + .27 * dens + .4 * rim * (.45 + .55 * mot) + .42 * pow(dens, 3.);   // a dark grainy haze between the clouds (never pure black there)   // bright vivid edges and glowing cores
-          t *= 1. - .85 * hole * body; t = clamp(t, 0., 1.); t = mix(t, t * t * (3. - 2. * t), .45); t += (h3(floor(p * 900.)) - .5) * .09 * body; t = clamp(pow(max(t, 0.), 1.3), 0., 1.);   // fine grain (vivid blue specks with dark between), then the tone curve   // tone curve: middle tones down into the dark blues, highlights kept   // more contrast: deep voids, bright edges, fewer flat middle tones
-          vec3 c = mix(vec3(6., 6., 9.), vec3(15., 18., 34.), smoothstep(.0, .22, t));
-          c = mix(c, vec3(20., 32., 88.), smoothstep(.22, .40, t));
-          c = mix(c, vec3(30., 52., 152.), smoothstep(.40, .58, t));
-          c = mix(c, vec3(48., 86., 208.), smoothstep(.58, .76, t));
-          c = mix(c, vec3(110., 150., 240.), smoothstep(.76, 1., t));
+          // black space with only faint grey haze here and there (no colour)
+          float t = .03 + .14 * smoothstep(.05, .7, band) * (.55 + .45 * gr) * (.6 + .4 * mot) + .26 * dens + .18 * rim * mot;
+          t *= 1. - .8 * hole * body; t = clamp(t, 0., 1.); t = pow(t, 1.35);
+          vec3 c = mix(vec3(3., 3., 4.), vec3(17., 17., 19.), smoothstep(.0, .28, t));
+          c = mix(c, vec3(32., 32., 35.), smoothstep(.28, .6, t));
+          c = mix(c, vec3(46., 46., 50.), smoothstep(.6, 1., t));
           c /= 255.;
-          c = mix(c, vec3(.22, .48, .55) * (.7 + .5 * mot), core * .6 * smoothstep(.4, .8, t));
-          { float tq = smoothstep(.56, .82, fbm(p * 1.7 + 7.3) * .5 + .5) * body * smoothstep(.25, .6, t); c = mix(c, vec3(.16, .36, .42) * (.6 + .7 * mot), tq * .55); }   // whole turquoise patches here and there   // a hint of turquoise in the densest middles
-          // star dust: very many tiny faint points inside the clouds, plus brighter small stars everywhere (more in the clouds)
-          { vec3 g = p * 420., id = floor(g), f = fract(g) - .5; float hh = h3(id); if (hh > .9 - .25 * body) { vec3 o = vec3(h3(id + 3.1), h3(id + 5.7), h3(id + 8.3)) - .5; c += vec3(.55, .7, 1.) * body * (.25 + .35 * h3(id + 1.3)) * smoothstep(.4, .0, length(f - o * .4)); } }
           c = pow(max(c, 0.), vec3(2.2));   // written as the colours should LOOK: convert to the linear values the picture pipeline expects
           gl_FragColor = vec4(c, 1.); }` });
     nsc.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), nm));
@@ -2851,7 +2845,9 @@ function m3Build() { if (M3.built) return; M3.built = true;
   M3POS.forEach(([x, z], k) => { const s = SUNMAP[k] || SUNMAP[0], c = s[0].split(',').map((n) => n / 255); P.push(x, 0, z); C.push(...c.map((v, j) => Math.min(1, v * 0.55 + (s[1].split(',')[j] / 255) * 0.45))); Z.push(92); });   // our systems: bigger, in their sun's own colours
   for (let i = 0; i < 70; i++) { let x, z, ok, t = 0; do { x = (rnd() * 2 - 1) * 1500; z = (rnd() * 2 - 1) * 850; ok = M3POS.every(([a, b]) => Math.hypot(a - x, b - z) > 150) && deco.every(([a, b]) => Math.hypot(a - x, b - z) > 95); } while (!ok && ++t < 30);
     if (!ok) continue; deco.push([x, z]); const c = PAL[(rnd() * PAL.length) | 0], big = rnd() < 0.12; P.push(x, 0, z); C.push(...c); Z.push(big ? 34 + rnd() * 26 : 12 + rnd() * 16); }
-  for (let i = 0; i < 4800; i++) { P.push((rnd() * 2 - 1) * 3000, -40 - rnd() * 800, (rnd() * 2 - 1) * 1700); const w = 0.45 + Math.pow(rnd(), 2.2) * 0.55, t = rnd(); C.push(w * (t < 0.7 ? 0.86 : 1), w * (t < 0.7 ? 0.92 : 1), w); Z.push(8 + Math.pow(rnd(), 3) * 22); }   // sharp small stars: white and blue-white, mostly faint, some bright   // a fine dust of stars at many depths, mostly faint, a few bright
+  for (let i = 0; i < 5200; i++) { const u = rnd() * 2 - 1, a = rnd() * 6.2832, ss = Math.sqrt(1 - u * u), R = 3600 + rnd() * 900; P.push(Math.cos(a) * ss * R, u * R, Math.sin(a) * ss * R);   // a sphere of stars round the whole map: stars in every direction you look
+    const w = 0.45 + Math.pow(rnd(), 2.2) * 0.55, t = rnd(); C.push(w * (t < 0.7 ? 0.88 : 1), w * (t < 0.7 ? 0.92 : 1), w); Z.push(16 + Math.pow(rnd(), 3) * 40); }
+  for (let i = 0; i < 700; i++) { P.push((rnd() * 2 - 1) * 2600, -40 - rnd() * 700, (rnd() * 2 - 1) * 1500); const w = 0.4 + Math.pow(rnd(), 2.2) * 0.5; C.push(w * 0.9, w * 0.93, w); Z.push(7 + Math.pow(rnd(), 3) * 16); }   // a few nearer ones below: depth when you drag   // a fine dust of stars at many depths, mostly faint, a few bright
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('size', new THREE.Float32BufferAttribute(Z, 1));
   M3.su = { value: 900 };
   const stars = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uS: M3.su },
@@ -2882,7 +2878,7 @@ function m3Build() { if (M3.built) return; M3.built = true;
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { M3.drag = null; });
   m3$('m3x').addEventListener('click', closeMap);
   m3$('m3back').addEventListener('click', () => { if (M3.an) return; if (M3.view === 'sys') m3Zoom('gal'); else closeMap(); });
-  m3$('m3act').addEventListener('click', () => { const k = M3.view === 'sys' ? M3.k : M3.sel; if (k < 0 || k === curSys) return; if (galDest === k) { galCourse(-1); m3Ui(); } else galCourse(k); });
+  m3$('m3act').addEventListener('click', () => { const k = M3.view === 'sys' ? M3.k : M3.sel; if (k < 0 || k === curSys) return; if (galDest === k) { galCourse(-1); m3Ui(); } else { galCourse(k); if (mapOn) m3Ui(); } });
   m3$('m3dlg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const a = M3.ask; m3$('m3dlg').style.display = 'none'; M3.ask = null;
     if (b.dataset.a !== 'y' || !a) return; closeMap(); initAudio(); if (a.gate) warpToGate(); else { S.tPlanet = a.i; startWarp(a.i); } });
   m3Size(); }
@@ -2966,7 +2962,7 @@ function m3Labels(zk) { const galA = clamp(1 - zk / 0.15, 0, 1), sysA = clamp((z
   const inSys = M3.orr && sysA > 0.02; (M3.pl || []).forEach(({ i, m }) => { const e = m3Lbl('p' + i, 'm3p'); if (!inSys || M3.orrK !== stations[i].sys) { e.style.display = 'none'; return; }
     m.getWorldPosition(_m3v); const wp = _m3v.clone(), [sx, sy, vis] = m3Scr(wp.x, wp.y, wp.z), [cx, cy] = m3Scr(M3.orr.position.x, 0, M3.orr.position.z);
     const behind = wp.distanceTo(M3.cam.position) > M3.orr.position.distanceTo(M3.cam.position) && Math.hypot(sx - cx, sy - cy) < 18;   // hidden behind the sun
-    const sel = M3.selP === i, here = stations[i].sys === curSys && nearPlanet() === i, p = planets[i];
+    const sel = M3.selP === i, here = stations[i].sys === curSys && (S.mode === 'dock' ? S.station === i : nearPlanet() === i), p = planets[i];
     m3Lbl('p' + i, 'm3p', `<i></i><span>${galEsc(stations[i].name.charAt(0) + stations[i].name.slice(1).toLowerCase())}</span>` + (sel ? `<em>${galEsc(p.lbl || PKIND[p.kind] || '')}</em>` : '') + (here ? '<small>YOU ARE HERE</small>' : ''));
     e.classList.toggle('sel', sel); e.style.display = vis && !behind ? '' : 'none'; e.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)`; e.style.opacity = sysA.toFixed(2); });
   { const e = m3Lbl('gt', 'm3p m3g'); if (!inSys) e.style.display = 'none'; else { M3.gate.getWorldPosition(_m3v); const [sx, sy, vis] = m3Scr(_m3v.x, _m3v.y, _m3v.z);
@@ -2979,20 +2975,20 @@ function m3Tap(x, y) { if (M3.an) return; m3$('m3dlg').style.display = 'none';
   { M3.gate.getWorldPosition(_m3v); const [px, py] = m3Scr(_m3v.x, _m3v.y, _m3v.z), d = Math.hypot(px - x, py - y); if (d < bd) { bd = d; best = -2; } }
   if (best === null) { M3.selP = -1; m3Ui(); M3.dirty = true; return; }
   sfx('note'); const here = M3.k === curSys;
-  if (best === M3.selP && here) {   // second tap on what is already selected: ask before travelling (only inside your own system - other systems are reached through the stargate)
+  if (best === M3.selP && here && S.mode === 'fly') {   // second tap on what is already selected: ask before travelling (only inside your own system - other systems are reached through the stargate)
     if (best === -2) m3Ask({ gate: true }, 'Travel to the stargate?'); else if (nearPlanet() !== best) m3Ask({ i: best }, 'Travel to ' + stations[best].name.charAt(0) + stations[best].name.slice(1).toLowerCase() + '?'); }
   M3.selP = best; m3Ui(); M3.dirty = true; }
 function m3Ask(a, t) { M3.ask = a; m3$('m3dlg').querySelector('.t').textContent = t; m3$('m3dlg').style.display = 'block'; }
 function m3Ui() {   // the corner card, the line at the bottom and the action button
   const k = M3.view === 'sys' ? M3.k : M3.sel, info = m3$('m3info');
   info.innerHTML = k < 0 || M3.view === 'gal' ? '' : `${galEmb(k, 'm3i')}<div><b>${galEsc(SYSTEMS[k])}</b><span>${galEsc(SYS_RULER[k])}</span>${k === MINE_SYS ? '<u>MINEFIELDS REPORTED</u>' : ''}</div>`;
-  const msg = M3.view === 'gal' ? (M3.sel < 0 ? 'TAP A SYSTEM' : 'TAP AGAIN TO ENTER ' + SYSTEMS[M3.sel]) : (M3.k === curSys ? (M3.selP === -1 ? 'TAP A PLANET  ·  DRAG TO TURN' : 'TAP AGAIN TO TRAVEL') : 'OTHER SYSTEMS ARE REACHED THROUGH YOUR STARGATE');
+  const msg = M3.view === 'gal' ? (M3.sel < 0 ? 'TAP A SYSTEM' : 'TAP AGAIN TO ENTER ' + SYSTEMS[M3.sel]) : (M3.k === curSys ? (M3.selP === -1 || S.mode === 'dock' ? 'TAP A PLANET  ·  DRAG TO TURN' : 'TAP AGAIN TO TRAVEL') : 'OTHER SYSTEMS ARE REACHED THROUGH YOUR STARGATE');
   m3$('m3msg').textContent = msg; const act = m3$('m3act'), ok = k >= 0 && k !== curSys; act.style.display = ok ? '' : 'none'; if (ok) act.textContent = galDest === k ? 'CANCEL COURSE' : 'SET COURSE';
   m3$('m3back').textContent = M3.view === 'sys' ? 'GALAXY' : 'CLOSE';
   // the stargate links: the course you set is drawn brighter
   if (M3.lines) { const c = M3.lines.geometry.getAttribute('color'); let n = M3.linkAt; for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) { const on = galDest >= 0 && ((a === curSys && b === galDest) || (b === curSys && a === galDest)), v = on ? [0.85, 0.7, 1] : [0.5, 0.55, 0.65]; c.setXYZ(n, ...v); c.setXYZ(n + 1, ...v); n += 2; } c.needsUpdate = true; }
   M3.dirty = true; }
-function openMap() { if (S.mode !== 'fly') return; if (entOn) { entOn = false; $('ent-dlg').style.display = 'none'; } if (trvOn) { trvOn = false; $('trv-dlg').style.display = 'none'; }
+function openMap() { if (S.mode !== 'fly' && S.mode !== 'dock') return;   // from space, or from a station's Map tab (the very same map) if (entOn) { entOn = false; $('ent-dlg').style.display = 'none'; } if (trvOn) { trvOn = false; $('trv-dlg').style.display = 'none'; }
   updCurSys(); m3$('m3').style.display = 'block'; m3Build(); if (M3.bad) { m3$('m3').style.display = 'none'; return; }
   mapOn = true; firing = false; boostHeld = false; stickId = null; touchX = touchY = 0; setKnob(0, 0); updateAudio(); if (eng && actx) { const t = actx.currentTime; for (const g of [eng.g, eng.hg]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0, t); } }   // the engine goes quiet at once   // the game stops: no firing, no stick, the engine goes quiet
   m3Size(); M3.view = 'sys'; M3.k = curSys; M3.sel = curSys; M3.selP = -1; M3.an = null; M3.pit = 0.78; M3.yaw = m3Yaw0(curSys); m3Orrery(curSys); M3.lastT = 0; m3$('m3dlg').style.display = 'none'; m3Ui(); M3.dirty = true; }
