@@ -3169,7 +3169,7 @@ function updateSpawns() {
 
 // ---------- main loop ----------
 const STN_VIS = 10000, STN_NEAR = 2600;   // a station is drawn up to 10 km away, growing fainter and fainter with distance (the fade is inside the hull shader); STN_NEAR = 'you are at the station' for the warp check
-const mk = stations.map((s, i) => $('mk-s' + i) || (() => { const e = $('mk-s0').cloneNode(true); e.id = 'mk-s' + i; $('mk-s0').parentNode.appendChild(e); return e; })()), mkWp = $('mk-wp'), tgtEl = $('tgt'), leadEl = $('lead'), crossEl = $('cross');
+const mk = stations.map((s, i) => $('mk-s' + i) || (() => { const e = $('mk-s0').cloneNode(true); e.id = 'mk-s' + i; $('mk-s0').parentNode.appendChild(e); return e; })()), mkWp = $('mk-wp'), tgtEl = Object.assign($('tgt'), { _tf: ' translate(-50%,-50%)' }), leadEl = Object.assign($('lead'), { _tf: '' }), crossEl = $('cross');
 const mkp = stations.map((s, i) => { const e = $('mk-s0').cloneNode(true); e.id = 'mk-p' + i; e.classList.add('pl'); e.style.color = s.col; $('mk-s0').parentNode.appendChild(e); return e; });
 { const r = $('radar'); if (r) r.remove(); const rf = document.getElementById('reticle'); if (rf) rf.remove(); }   // no radar and no big frame any more: a small sight on the nose + a faint edge ring (off-screen contacts ride on it)
 const ering = document.createElement('div'); ering.id = 'ering'; ering.className = 'hud'; document.body.appendChild(ering);
@@ -3199,14 +3199,17 @@ function declutter(list) { _dcl.length = 0;
     // a marker on its target: the icon stays put, only its label steps down a line
     const yl = y + 14; for (let tries = 0; tries < 5; tries++) { const yy = yl + k * 13; if (!_dcl.some(r => Math.abs(r[0] - x) < r[2] + w && Math.abs(r[1] - yy) < (r[3] + 6))) break; k++; }
     _dcl.push([x, yl + k * 13, w, 6]); if (t.dataset.k !== String(k)) { t.dataset.k = String(k); t.style.transform = k ? 'translateY(' + k * 13 + 'px)' : ''; } } }
+const TGU = { e: null, t: 0, txt: '', sh: -1, hu: -1, el: { get t() { return this._t || (this._t = document.getElementById('t-txt')); }, get s() { return this._s || (this._s = document.getElementById('t-sh')); }, get h() { return this._h || (this._h = document.getElementById('t-hu')); } } };   // what the target box shows now (so it is rewritten only when it changes)
 function place(el, worldPos, label, edge, hideIfBehind) {
   proj.copy(worldPos).project(camera);
   const behind = proj.z > 1; let nx = proj.x, ny = proj.y; const W = innerWidth, H = innerHeight;
   const inView = !behind && Math.abs(nx) < 0.92 && Math.abs(ny) < 0.84;
   const dot = el.querySelector('i'), arrow = el.querySelector('svg'), txt = el.querySelector('span');
   if (txt && label !== undefined) txt.textContent = label;
-  if (inView) { el.style.display = 'block'; el.style.left = (nx * 0.5 + 0.5) * W + 'px'; el.style.top = (1 - (ny * 0.5 + 0.5)) * H + 'px'; if (arrow) { arrow.style.display = 'none'; dot.style.display = 'block'; } return true; }
-  if (!edge) { el.style.display = 'none'; return false; }
+  if (inView) { if (el.style.display !== 'block') el.style.display = 'block'; const px = (nx * 0.5 + 0.5) * W, py = (1 - (ny * 0.5 + 0.5)) * H;
+    if (el._tf !== undefined) el.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)` + el._tf; else { el.style.left = px + 'px'; el.style.top = py + 'px'; }   /* the target box and lead mark slide on the graphics chip: no page layout every frame */
+    if (arrow) { arrow.style.display = 'none'; dot.style.display = 'block'; } return true; }
+  if (!edge) { if (el.style.display !== 'none') el.style.display = 'none'; return false; }
   ringAt(worldPos, _rp); el.style.display = 'block'; el.style.left = _rp[0] + 'px'; el.style.top = _rp[1] + 'px';   // off screen: parked on the faint edge ring, the arrow points the way to turn
   arrow.style.display = 'block'; dot.style.display = 'none'; arrow.style.transform = `rotate(${_rp[2]}deg)`; return false;
 }
@@ -3532,10 +3535,12 @@ function frame(now) {
     declutter([mkWp, mkGate, ...mk]);
     if (S.target && S.target.active) {
       const e = S.target; const d = S.pos.distanceTo(e.pos);
-      const on = place(tgtEl, e.pos, undefined, false); $('t-txt').textContent = e.name + ' · ' + Math.round(d) + ' m';
-      tgtEl.classList.toggle('ast', !!e.isAst); $('t-sh').style.transform = `scaleX(${clamp(e.shield / e.shieldMax, 0, 1)})`; $('t-hu').style.transform = `scaleX(${clamp(e.hull / e.hullMax, 0, 1)})`;
+      const on = place(tgtEl, e.pos, undefined, false);
+      if (TGU.e !== e || (TGU.t -= dt) <= 0) { TGU.t = 0.1; const dd = d < 1000 ? Math.round(d / 5) * 5 : Math.round(d / 50) * 50, txt = e.name + ' · ' + dd + ' m'; if (txt !== TGU.txt) { TGU.txt = txt; TGU.el.t.textContent = txt; } }   // the distance: ~10 times a second, rounded, and only when it changed (text layout is costly on a phone)
+      if (TGU.e !== e) { TGU.e = e; tgtEl.classList.toggle('ast', !!e.isAst); }
+      { const sh = Math.round(clamp(e.shield / e.shieldMax, 0, 1) * 100), hu = Math.round(clamp(e.hull / e.hullMax, 0, 1) * 100); if (sh !== TGU.sh) { TGU.sh = sh; TGU.el.s.style.transform = `scaleX(${sh / 100})`; } if (hu !== TGU.hu) { TGU.hu = hu; TGU.el.h.style.transform = `scaleX(${hu / 100})`; } }   // bars: only when they change
       if (on && !e.isAst && !crossCls.includes('hot')) { place(leadEl, S.lead, undefined, false); } else leadEl.style.display = 'none';   /* a rock does not move: no aim-ahead mark */   // the lead mark hides once the target is already under the sight (one sight at a time)
-    } else { tgtEl.style.display = 'none'; leadEl.style.display = 'none'; }
+    } else { if (tgtEl.style.display !== 'none') tgtEl.style.display = 'none'; if (leadEl.style.display !== 'none') leadEl.style.display = 'none'; TGU.e = null; }
     const ns = nearStation();
     if (entDismissed >= 0) { const sd = stations[entDismissed]; let dd = S.pos.distanceTo(sd.pos) / (sd.v.big || 1); if (sd.g.userData.mouths) dd = Math.min(dd, nearArm(sd)[1] / 1.1); if (dd > 300) entDismissed = -1; }   /* measured like nearStation() (from the docking mouth too): leaving a station by its gate no longer pops 'Enter?' at once */   /* same scale as nearStation(): the big citadel used to re-pop the dialog at once after 'No' */
     const wantEnt = ns >= 0 && ns !== entDismissed && stations[ns].g.visible && !trvOn && !mapOn;
