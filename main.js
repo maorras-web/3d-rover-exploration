@@ -3546,16 +3546,13 @@ function frame(now) {
     const wantEnt = ns >= 0 && ns !== entDismissed && stations[ns].g.visible && !trvOn && !mapOn;
     if (wantEnt && !entOn) { entOn = true; entFor = ns; $('ent-name').textContent = stations[ns].name; $('ent-dlg').style.display = 'flex'; sfx('note'); }
     else if (!wantEnt && entOn) { entOn = false; $('ent-dlg').style.display = 'none'; }
-    if (++flip % 2 === 0) { let n = 0;   // pirates off screen -> red arrows on the ring (every 2nd frame; the locked one is white and bigger)
-      let nb = 0, near = 1e9, cnt = 0;
-      for (const e of enemies) { if (!e.active) continue; const d2 = e.pos.distanceToSquared(S.pos); if (d2 > 6000 * 6000) continue; cnt++; near = Math.min(near, d2);   // radar reach: 6 km
-        if (ringAt(e.pos, _rp)) { if (n >= pips.length) continue; const p = pips[n++]; p.style.display = 'block'; p.style.transform = `translate(${_rp[0]}px,${_rp[1]}px) rotate(${_rp[2]}deg)`; p.classList.toggle('t', e === S.target); }
-        else if (nb < pbr.length && e !== S.target) { proj.copy(e.pos).project(camera); const b = pbr[nb++], sz = clamp(5200 / Math.sqrt(d2), 12, 30); b.style.display = 'block'; b.style.transform = `translate(${((proj.x + 1) / 2 * innerWidth).toFixed(1)}px,${((1 - proj.y) / 2 * innerHeight).toFixed(1)}px)`; b.style.width = b.style.height = sz.toFixed(0) + 'px'; b.style.margin = (-sz / 2).toFixed(0) + 'px 0 0 ' + (-sz / 2).toFixed(0) + 'px'; } }
+    { let n = 0, near = 1e9, cnt = 0; const txtNow = ++flip % 2 === 0;   // pirates off screen -> arrows on the ring, moved EVERY frame (before: every 2nd frame, so they trailed and jumped behind the pirates); the locked one is white and bigger
+      for (const e of enemies) { if (!e.active) continue; const d2 = e.pos.distanceToSquared(S.pos); if (d2 > 6000 * 6000) continue; cnt++; if (d2 < near) near = d2;   // radar reach: 6 km
+        if (ringAt(e.pos, _rp)) { if (n >= pips.length) continue; const p = pips[n++]; if (p.style.display !== 'block') p.style.display = 'block'; p.style.transform = `translate3d(${_rp[0].toFixed(1)}px,${_rp[1].toFixed(1)}px,0) rotate(${_rp[2].toFixed(1)}deg)`; const t = e === S.target; if (p._t !== t) { p._t = t; p.classList.toggle('t', t); } } }   // (the on-screen red brackets are switched off in the style sheet: no work is done for them any more)
       for (; n < pips.length; n++) if (pips[n].style.display !== 'none') pips[n].style.display = 'none';
-      for (; nb < pbr.length; nb++) if (pbr[nb].style.display !== 'none') pbr[nb].style.display = 'none';
-
+      if (txtNow) {
       const on = cnt > 0; if (on) { const t = '⚠ ' + (cnt > 1 ? cnt + ' PIRATES' : 'PIRATE') + '  ·  ' + (Math.sqrt(near) >= 1000 ? (Math.sqrt(near) / 1000).toFixed(1) + ' km' : Math.round(Math.sqrt(near)) + ' m'); if (t !== pwTxt) { pwTxt = t; pwarn.textContent = t; } }   // top warning: how many pirates within 6 km and how far the nearest is
-      if (on !== pwOn) { pwOn = on; pwarn.classList.toggle('on', on); if (on) { sfx('lock'); buzz(30); } } }
+      if (on !== pwOn) { pwOn = on; pwarn.classList.toggle('on', on); if (on) { sfx('lock'); buzz(30); } } } }
   } else { if (entOn) { entOn = false; $('ent-dlg').style.display = 'none'; } if (trvOn) { trvOn = false; $('trv-dlg').style.display = 'none'; } for (const e of mk) e.style.display = 'none'; mkGate.style.display = 'none'; for (const e of mkp) e.style.display = 'none'; mkWp.style.display = 'none'; tgtEl.style.display = 'none'; leadEl.style.display = 'none'; }
   if (!save.tips && flying) { tipT += dt; const k = Math.floor(tipT / 4.2); if (k !== tipK) { tipK = k; if (k >= TIPS.length) { tipEl.style.opacity = '0'; save.tips = 1; persist(); } else { tipEl.textContent = TIPS[k]; tipEl.style.opacity = '1'; } } if (tipK < TIPS.length && tipT - tipK * 4.2 > 3.5) tipEl.style.opacity = '0'; } else if (tipK >= 0 && !flying && tipEl.style.opacity !== '0') tipEl.style.opacity = '0';   // first flight only: short control hints, one at a time (the clock runs only while flying)
   updateAudio(); updateMusic(dt);
