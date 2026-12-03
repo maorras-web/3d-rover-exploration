@@ -138,7 +138,7 @@ const WPN = [
   { name: 'SALVO', desc: 'Three bolts in a fan, great up close', price: 900, rate: 0.34, spd: 620, dm: 1.0, n: 3, c: 0x3be8ff, t: 0.7, l: 0.55, hr: 0.9, wob: 0 },
   { name: 'VOID PULSE', desc: 'Burst of three segments in a line', price: 1300, rate: 0.45, spd: 640, dm: 1.35, n: 3, c: 0xb06bff, t: 1, l: 0.4, hr: 1, wob: 0 },
   { name: 'SOLAR BEAM', desc: 'Slow, huge, devastating', price: 2000, rate: 0.6, spd: 700, dm: 6.5, n: 1, c: 0xffd23a, t: 2.6, l: 1.8, hr: 2.2, wob: 0 },
-  { name: 'STORM ORB', desc: 'Slow ball of red lightning - it jumps to 2 more pirates', price: 2600, rate: 0.8, spd: 340, dm: 7, n: 1, c: 0xff2a1a, t: 1.4, l: 0.45, hr: 2.8, wob: 0, orb: 1 },
+  { name: 'STORM ORB', desc: 'A ball of red lightning - it jumps to 2 more pirates', price: 2600, rate: 0.8, spd: 470, dm: 7, n: 1, c: 0xff2a1a, t: 1.4, l: 0.45, hr: 2.8, wob: 0, orb: 1 },
 ];
 const curW = () => WPN[save.wpn.cur] || WPN[0];
 
@@ -596,9 +596,14 @@ function flameMesh(col, n) { const F = FLAME3D, g = new THREE.BufferGeometry();
       float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
       void main() { float e = pow(abs(dot(normalize(vN), normalize(vV))), 1.2), t = clamp(vF.z, 0.0, 1.0), ang = atan(vP.y, vP.x) * 1.59;   // soft edges: the shell fades where it is seen side-on
         float tb = n2(vec2(ang, vP.z * 2.2 - uT * 9.0)) * 0.6 + n2(vec2(ang * 2.0 + 3.0, vP.z * 4.5 - uT * 14.0)) * 0.4;   // two layers of turbulence streaming out of the nozzle
+        float st = n2(vec2(ang * 3.0 + 7.0, vP.z * 0.9 - uT * 18.0));   // long thin streaks racing down the plume
+        float o = 1.0 - smoothstep(0.2, 0.6, vF.y);   // 1 on the outer plume, 0 on the hot core
         float a = vF.x * e * (0.8 + 0.25 * uBo) * (1.0 - 0.45 * vEnd * vEnd) * mix(1.0, 0.55 + 0.9 * tb, (1.0 - vF.y) * smoothstep(0.03, 0.25, t));
-        vec3 hot = vec3(1.0, 0.95, 0.85), col = mix(uCol, hot, uBo * 0.3), c = mix(hot, col, smoothstep(0.0, 0.22, t));   // white-hot at the nozzle, the ship's colour in the middle, deeper and darker at the tip
-        c = mix(c, col * col * 0.9, smoothstep(0.35, 0.9, t)); c = mix(c, hot, vF.y * 0.75 * (1.0 - t)); c += hot * a * a * 0.6;   // where the glow piles up it burns out to white
+        a *= mix(1.0, 0.6 + 0.8 * st, o * smoothstep(0.05, 0.3, t)) * (0.94 + 0.06 * sin(uT * 47.0 + vP.z * 3.0));   // streaks + a fast engine flicker
+        a *= smoothstep(0.0, 0.35, (1.0 - t) * 1.6 - (tb - 0.5) * 0.5);   // the tip frays into ragged wisps instead of ending in a smooth point
+        vec3 hot = mix(vec3(1.0, 0.93, 0.8), vec3(0.88, 0.95, 1.0), smoothstep(0.6, 0.9, vF.y)), col = mix(uCol, hot, uBo * 0.3), c = mix(hot, col, smoothstep(0.0, 0.22, t));   // a blue-white core, the ship's colour in the plume, deeper at the tip
+        c = mix(c, col * col * 0.9, smoothstep(0.35, 0.9, t)); c = mix(c, hot, vF.y * 0.75 * (1.0 - t)); c = mix(c, col * 1.3, o * 0.35 * smoothstep(0.0, 0.15, t));   // the outer plume keeps its colour all the way to the nozzle
+        c += hot * a * a * (0.25 + 0.35 * vF.y);   // only the dense core burns out to white
         gl_FragColor = vec4(c * a, 1.0); }` });
   const im = new THREE.InstancedMesh(g, m, n); im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return im; }
 const _plQ = new THREE.Quaternion();   // scratch values for the flame instances
@@ -1069,7 +1074,7 @@ function updateZaps() {
 function fireBolt(pos, dir, speed, dmg, enemy, w) {
   const b = bolts[boltNext]; boltNext = (boltNext + 1) % BOLT_N; w = enemy ? WPN[0] : (w || WPN[0]);
   b.pos.copy(pos); b.vel.copy(dir).multiplyScalar(speed); b.life = enemy ? 2.6 : 1.7; b.enemy = enemy; b.dmg = dmg;
-  b.sx = w.t * 1.3; b.sz = w.l * 1.2; b.hr = w.hr; b.wob = w.wob; b.age = 0; b.orb = !enemy && w.orb ? 1 : 0; if (b.orb) b.life = 2.4;   // the orb is slow, so it flies longer
+  b.sx = w.t * 1.3; b.sz = w.l * 1.2; b.hr = w.hr; b.wob = w.wob; b.age = 0; b.orb = !enemy && w.orb ? 1 : 0; if (b.orb) b.life = 1.8;   // the orb is slow, so it flies longer
   if (w.wob) { b.p1.crossVectors(dir, Y); if (b.p1.lengthSq() < 0.01) b.p1.set(1, 0, 0); b.p1.normalize(); b.p2.crossVectors(dir, b.p1).normalize(); }
   b.c = enemy ? 0xff5a2a : w.c;   // its colour is written when it is drawn (only live bolts are drawn)
 }
@@ -3621,7 +3626,7 @@ function frame(now) {
   boltT.value = tAcc % 100;
   { let n = 0, no = 0;   /* only the bolts in flight are drawn (before: all 120 were drawn every frame, the dead ones shrunk away - ~89,000 hidden triangles a frame) */
     for (let i = 0; i < BOLT_N; i++) { const b = bolts[i]; if (b.life <= 0) continue;
-      if (b.orb) { if (no < ORB_N) { dummy.position.copy(b.pos); dummy.scale.setScalar(4.6 * Math.min(1, 0.1 + (2.4 - b.life) * 7)); dummy.rotation.set(tAcc * 1.7 + i, tAcc * 2.3, 0); dummy.updateMatrix(); for (const m of orbParts) m.setMatrixAt(no, dummy.matrix); no++; } continue; }   // a storm orb: drawn by its own meshes
+      if (b.orb) { if (no < ORB_N) { dummy.position.copy(b.pos); dummy.scale.setScalar(4.6 * Math.min(1, 0.1 + (1.8 - b.life) * 7)); dummy.rotation.set(tAcc * 1.7 + i, tAcc * 2.3, 0); dummy.updateMatrix(); for (const m of orbParts) m.setMatrixAt(no, dummy.matrix); no++; } continue; }   // a storm orb: drawn by its own meshes
       dummy.position.copy(b.pos); dummy.scale.set(b.sx, b.sx, b.sz); _m.lookAt(_zero, b.vel, Y); dummy.quaternion.setFromRotationMatrix(_m);
       dummy.updateMatrix(); boltMesh.setMatrixAt(n, dummy.matrix); boltHalo.setMatrixAt(n, dummy.matrix); _col.set(b.c); boltMesh.setColorAt(n, _col); boltHalo.setColorAt(n, _col); n++; }
     boltMesh.count = boltHalo.count = n; boltMesh.visible = boltHalo.visible = n > 0;
