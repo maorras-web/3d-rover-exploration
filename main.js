@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -819,6 +820,13 @@ const rockShade = (mat) => { mat.onBeforeCompile = (sh) => {
         vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition); vec3 R1 = cross(sY, normal), R2 = cross(normal, sX); float fDet = dot(sX, R1); fDet *= (float(gl_FrontFacing) * 2.0 - 1.0);
         vec3 vG = sign(fDet) * (dFdx(rh) * R1 + dFdy(rh) * R2); normal = normalize(abs(fDet) * normal - vG); }`); }; };
 const asteroids = [], astMeshes = [];
+const AH = 14, AW = 28, _hq = new THREE.Quaternion(), _he = new THREE.Euler(), _hv = new THREE.Vector3();
+function astSurfR(a, dx, dy, dz, fb) {   // distance from the rock's centre to its real surface, in the direction of (dx,dy,dz)
+  const T = a.mesh.userData.rad; if (!T) return a.r * fb;
+  _hv.set(dx, dy, dz).applyQuaternion(_hq.setFromEuler(_he.set(a.rx, a.ry, a.rz)).invert());
+  const l = _hv.length() || 1, i = Math.min(AH - 1, Math.acos(Math.max(-1, Math.min(1, _hv.y / l))) / Math.PI * AH | 0), j = Math.min(AW - 1, (Math.atan2(_hv.z, _hv.x) + Math.PI) / (Math.PI * 2) * AW | 0);
+  return a.r * T[i * AW + j];
+}
 {
   const col = new THREE.Color();
   for (let s = 0; s < 3; s++) {
@@ -843,6 +851,23 @@ const asteroids = [], astMeshes = [];
     scene.add(m); astMeshes.push(m);
   }
 }
+/* ---- real rock models (asteroids.glb: photo-scanned moon rocks from Poly Haven, CC0 - free for any use), each ~900 triangles with its own colour and
+   bump picture. loaded in the background: until it arrives (or if it fails) the rocks above stay as they are. still one draw per rock group */
+new GLTFLoader().load('asteroids.glb?v=2', (gl) => {
+  const R = {}; gl.scene.traverse((o) => { if (o.isMesh) R[o.name] = o; });
+  ['rock0', 'rock1', 'rock2'].forEach((nm, s) => { const src = R[nm], m = astMeshes[s]; if (!src || !m) return;
+    const g = src.geometry; g.scale(1.12, 1.12, 1.12); g.computeBoundingSphere();
+    const sm = src.material, mat = new THREE.MeshStandardMaterial({ map: sm.map, normalMap: sm.normalMap, roughness: 0.92, metalness: 0.04, emissive: 0x2a2520, emissiveMap: sm.map });
+    mat.color.setScalar(2.1);   // the scanned rock picture is mid-grey: lift it so it reads like the other asteroids (the per-rock tint still varies it)
+    if (mat.normalMap) mat.normalScale.set(1.2, 1.2);
+    m.geometry.dispose(); m.material.dispose(); m.geometry = g; m.material = mat;
+         { /* hit shape: how far the rock surface reaches in each direction (measured once, used for shots, missiles and the ship) */
+           const T = new Float32Array(AH * AW), rc = new THREE.Raycaster(), hm = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), o = new THREE.Vector3(), dv = new THREE.Vector3();
+           for (let i = 0; i < AH; i++) for (let j = 0; j < AW; j++) { const th = (i + 0.5) / AH * Math.PI, ph = (j + 0.5) / AW * Math.PI * 2 - Math.PI;
+             dv.set(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)); rc.set(o, dv); const h = rc.intersectObject(hm, false);
+             T[i * AW + j] = h.length ? h[h.length - 1].distance : g.boundingSphere.radius; }
+           hm.material.dispose(); m.userData.rad = T; } });
+}, undefined, () => {});
 const dummy = new THREE.Object3D();
 // ---- rock shards: a destroyed asteroid falls apart into jagged chunks that tumble away, shrink during the last second and vanish after 4 s.
 // ONE instanced mesh (48 chunks, 20 triangles each), hidden and not updated while nothing is breaking; nothing is created at run time ----
@@ -1938,7 +1963,7 @@ function updateMissiles(dt) {
       _m.lookAt(_zero, _b, Y); _qa.setFromRotationMatrix(_m); m.g.quaternion.rotateTowards(_qa, 3.2 * dt); fwdOf(m.g.quaternion, _a);
       if (dist < (t.isAst ? 7 + (t.a ? t.a.r : 0) : 7)) { damageEnemy(t, 70 + 15 * save.up[0], m.g.position); m.active = false; m.g.visible = false; explode(m.g.position, 9, false, !!t.isAst); continue; }
     }
-    { let hitA = false; for (let j = 0; j < AST_N; j++) { const a = asteroids[j]; if (!a.active) continue; const dx = a.x - m.g.position.x, dy = a.y - m.g.position.y, dz = a.z - m.g.position.z, rr = a.r + 2; if (dx * dx + dy * dy + dz * dz < rr * rr) { hitAsteroid(a, 9999); hitA = true; break; } }
+    { let hitA = false; for (let j = 0; j < AST_N; j++) { const a = asteroids[j]; if (!a.active) continue; const dx = a.x - m.g.position.x, dy = a.y - m.g.position.y, dz = a.z - m.g.position.z, rr = a.r * 1.13 + 2; if (dx * dx + dy * dy + dz * dz < rr * rr && Math.sqrt(dx * dx + dy * dy + dz * dz) < astSurfR(a, -dx, -dy, -dz, 1) + 2) { hitAsteroid(a, 9999); hitA = true; break; } }
       if (hitA) { m.active = false; m.g.visible = false; explode(m.g.position, 9, false, true); continue; } }   /* a missile into a rock: silent too */
     const sp = Math.min(330, m.vel.length() + 260 * dt); m.vel.copy(_a).multiplyScalar(sp); m.g.position.addScaledVector(m.vel, dt);
     m.body.rotation.z += dt * 9; m.fc.scale.z = 2.2 + Math.random() * 0.9; smokePuff(_b.copy(m.g.position).addScaledVector(_a, -3.9));
@@ -3322,9 +3347,9 @@ function frame(now) {
         for (const e of enemies) { if (!e.active) continue; const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(); _c.copy(e.pos).sub(_a); const t = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.copy(_a).addScaledVector(seg, t).sub(e.pos); if (_c.lengthSq() < 42 * b.hr) { b.life = 0; damageEnemy(e, b.dmg, b.pos); hit = true; break; } }
         if (!hit) for (const m of mines) { if (!m.on) continue; _c.copy(m.pos).sub(b.pos); if (_c.lengthSq() < 36) { b.life = 0; mineBlast(m); hit = true; break; } }   // shoot a mine and it blows
         if (!hit) for (let j = 0; j < AST_N; j++) {
-          const a = asteroids[j]; if (!a.active) continue; _c.set(a.x - b.pos.x, a.y - b.pos.y, a.z - b.pos.z); const rr = a.r * 0.95;
-          if (_c.lengthSq() < rr * rr) {
-            b.life = 0; sparks(b.pos, 3, 12, 0.35);
+          const a = asteroids[j]; if (!a.active) continue; const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(); _c.set(a.x - _a.x, a.y - _a.y, a.z - _a.z); const t = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.addScaledVector(seg, -t); const rr = a.r * 1.13;   // nearest point of this frame's whole shot path, so fast shots can't skip through a rock
+          if (_c.lengthSq() < rr * rr && _c.length() < astSurfR(a, -_c.x, -_c.y, -_c.z, 0.95)) {
+            b.life = 0; b.pos.set(a.x - _c.x, a.y - _c.y, a.z - _c.z); sparks(b.pos, 3, 12, 0.35);   // sparks where the shot met the rock
             hitAsteroid(a, b.dmg);
             break;
           }
@@ -3376,8 +3401,8 @@ function frame(now) {
     // ---- missiles / loot / collisions ----
     updateMissiles(dt);
     for (let i = 0; i < AST_N; i++) {
-      const a = asteroids[i]; if (!a.active) continue; const dx = S.pos.x - a.x, dy = S.pos.y - a.y, dz2 = S.pos.z - a.z, rr = a.r * 0.9 + 2.4;
-      if (dx * dx + dy * dy + dz2 * dz2 < rr * rr) {
+      const a = asteroids[i]; if (!a.active) continue; const dx = S.pos.x - a.x, dy = S.pos.y - a.y, dz2 = S.pos.z - a.z, rr = a.r * 1.13 + 2.4;
+      if (dx * dx + dy * dy + dz2 * dz2 < rr * rr && Math.sqrt(dx * dx + dy * dy + dz2 * dz2) < astSurfR(a, dx, dy, dz2, 0.9) + 2.2) {
         if (S.inv <= 0) { const dmg = clamp(6 + S.speed * 0.14 + a.r * 0.4, 6, 50); damagePlayer(dmg); S.inv = 0.6; S.nb = true; S.speed *= 0.5; }   // no blinking after a rock: the ship stays visible
         hitAsteroid(a, 1e9); S.shake = Math.max(S.shake, 0.6);   // flying into a rock smashes it to pieces, just like shooting it (the ship still takes the hit)
       }
