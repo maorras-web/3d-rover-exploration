@@ -1078,7 +1078,7 @@ function updateZaps() {
 }
 function fireBolt(pos, dir, speed, dmg, enemy, w) {
   const b = bolts[boltNext]; boltNext = (boltNext + 1) % BOLT_N; w = enemy ? WPN[0] : (w || WPN[0]);
-  b.pos.copy(pos); b.vel.copy(dir).multiplyScalar(speed); b.life = enemy ? 2.6 : 1.7; b.enemy = enemy; b.dmg = dmg;
+  b.pos.copy(pos); b.vel.copy(dir).multiplyScalar(speed); b.life = enemy ? 2.6 : 1.7; b.enemy = enemy; b.dmg = dmg; b.ally = 0;
   b.sx = w.t * 1.3; b.sz = w.l * 1.2; b.hr = w.hr; b.wob = w.wob; b.age = 0; b.orb = !enemy && w.orb ? 1 : 0; if (b.orb) b.life = 1.8;   // the orb is slow, so it flies longer
   if (w.wob) { b.p1.crossVectors(dir, Y); if (b.p1.lengthSq() < 0.01) b.p1.set(1, 0, 0); b.p1.normalize(); b.p2.crossVectors(dir, b.p1).normalize(); }
   b.c = enemy ? 0xff5a2a : w.c;   // its colour is written when it is drawn (only live bolts are drawn)
@@ -1850,6 +1850,88 @@ function spawnEnemy(pos, level) {
   return e;
 }
 function activeEnemies() { let n = 0; for (const e of enemies) if (e.active) n++; return n; }
+// ---- STATION GUARDS: 3 or 4 TALIX / VARGA ships of the station patrol fly round the station you are near, fight the pirates that come close and blast the rocks nearby ----
+// cheap: the hulls are clones of one build per type (shared geometry), drawn only within GD_LOD of the camera (a green dot further out), their flames are one instanced draw per type,
+// and their shots are ordinary bolts from the shared pool. Their thinking runs 2-3 times a second, the flying every frame.
+const GD_TYPES = [3, 6], GD_LOD = WEAK_DEV ? 650 : 900, GD_N = 4, GD_COL = 0x5dffa0, guards = [], GDT = {};   // ship numbers of TALIX and VARGA
+let gdSt = -1, gdChkT = 0;
+const gdPos = new Float32Array(GD_N * 3), gdGeo = new THREE.BufferGeometry(); gdGeo.setAttribute('position', new THREE.BufferAttribute(gdPos, 3));
+const gdDots = new THREE.Points(gdGeo, new THREE.PointsMaterial({ color: GD_COL, map: glowTex, size: 9, sizeAttenuation: false, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+gdDots.frustumCulled = false; gdDots.visible = false; scene.add(gdDots);
+function gdType(si) { if (GDT[si]) return GDT[si]; const R = qHull(si), fm = flameMesh(R.glow, R.noz.length * GD_N); fm.count = 0; fm.visible = false; scene.add(fm);
+  return GDT[si] = { R, fm, n: 0, D: R.noz.map(([x, y, z, r]) => ({ x, y, z, k: r * 3 })) }; }
+for (let i = 0; i < GD_N; i++) { const g = new THREE.Group(); g.visible = false; g.scale.setScalar(SHIP_K); scene.add(g);
+  guards.push({ g, pos: g.position, q: g.quaternion, vel: V3(), speed: 0, on: false, off: 0, hp: 0, hpMax: 150, mode: 'patrol', tgt: null, rock: null, think: 0, fireT: 1, burst: 0, burstT: 0, evadeT: 0, evadeDir: V3(), ang: 0, hy: 0, type: null, hull: null, f: [] }); }
+function gdHull(G, si) { if (G.si === si) return; if (G.hull) G.g.remove(G.hull); const T = gdType(si); G.si = si; G.T = T; G.hull = T.R.g.clone(true); G.g.add(G.hull); G.f = T.D.map(() => ({ f: 1, ft: 1, tn: 0 })); }
+const _gA = V3(), _gB = V3(), _gC = V3(), _gP = V3(), _gM = new THREE.Matrix4(), _gQ = new THREE.Quaternion(), _gS = V3();
+function gdRing(st) { return Math.max(420, (TR_R[stations.indexOf(st)] || 300) + 160); }
+function gdAssign(k) {   // a new station: its patrol (3 or 4 ships, a mix of both types) takes up stations round it
+  gdSt = k; if (k < 0) { for (const G of guards) { G.on = false; G.g.visible = false; } return; }
+  const st = stations[k], n = Math.random() < 0.5 ? 3 : 4, R = gdRing(st), a0 = Math.atan2(S.pos.z - st.pos.z, S.pos.x - st.pos.x) + 0.12, AO = [0, 0.11, 0.85, 0.97];   // two loose pairs, the first one right by you as you come out
+  guards.forEach((G, i) => { G.on = i < n; G.g.visible = false; if (!G.on) return; gdHull(G, GD_TYPES[i % 2]);
+    G.ang = a0 + AO[i]; G.hy = (i % 2 ? 1 : -1) * rnd(30, 90); G.hp = G.hpMax; G.off = 0; G.mode = 'patrol'; G.tgt = G.rock = null; G.think = Math.random() * 0.4; G.burst = 0; G.evadeT = 0;
+    G.pos.set(st.pos.x + Math.cos(G.ang) * R, st.pos.y + G.hy, st.pos.z + Math.sin(G.ang) * R); _gA.set(-Math.sin(G.ang), 0, Math.cos(G.ang)); _gM.lookAt(_zero, _gA, Y); G.q.setFromRotationMatrix(_gM); G.speed = 70; G.vel.copy(_gA).multiplyScalar(70); }); }
+function guardNear(p, maxD) { let best = null, bd = maxD * maxD; for (const G of guards) { if (!G.on || G.off > 0) continue; const d = G.pos.distanceToSquared(p); if (d < bd) { bd = d; best = G; } } return best; }   // pirates pick a fight with the nearest guard
+function damageGuard(G, d, at) { if (!G.on || G.off > 0) return; G.hp -= d; if (at) sparks(at, 5, 14, 0.4); if (G.hp > 0) return;
+  explode(G.pos, 14); G.off = rnd(35, 50); G.g.visible = false; G.tgt = G.rock = null; }   // shot down: it is back from the station after a while
+function gdThink(G, st) {
+  let best = null, bd = 2400 * 2400;   // pirates that come near the station are the first job
+  for (const e of enemies) { if (!e.active) continue; const d = e.pos.distanceToSquared(st.pos); if (d > bd) continue; const dg = e.pos.distanceToSquared(G.pos); if (!best || dg < best[1]) best = [e, dg]; }
+  if (G.hp < G.hpMax * 0.3) { G.mode = 'home'; return; }
+  if (best) { G.mode = 'fight'; G.tgt = best[0]; return; } G.tgt = null;
+  if (G.rock && G.rock.active && G.rock.y > -9e4 && _gA.set(G.rock.x, G.rock.y, G.rock.z).distanceToSquared(st.pos) < 2600 * 2600) { G.mode = 'rock'; return; }
+  G.rock = null; let rb = 900 * 900;   // otherwise: the nearest rock (rocks drift only round you, so they come to help you clear your path)
+  for (let i = 0; i < AST_N; i++) { const a = asteroids[i]; if (!a.active || a.r < 3) continue; let taken = false; for (const o of guards) if (o !== G && o.rock === a) taken = true; if (taken) continue;
+    const d = (a.x - G.pos.x) ** 2 + (a.y - G.pos.y) ** 2 + (a.z - G.pos.z) ** 2; if (d < rb && _gA.set(a.x, a.y, a.z).distanceToSquared(st.pos) < 2400 * 2400) { rb = d; G.rock = a; } }
+  G.mode = G.rock ? 'rock' : 'patrol'; }
+function gdFire(G, dir) { G.g.updateMatrixWorld(); const m = G.T.R.muz; for (let k = 0; k < 2; k++) { const mz = m[(G.burst + k) % m.length]; _gP.set(mz[0], mz[1], mz[2] - 1.5).applyMatrix4(G.g.matrixWorld);
+  fireBolt(_gP, dir, 520, 9, false, WPN[0]); const b = bolts[(boltNext + BOLT_N - 1) % BOLT_N]; b.ally = 1; b.c = GD_COL; } }
+function updateGuards(dt) {
+  const fly = S.mode === 'fly';
+  if (!fly) { if (gdDots.visible) { gdDots.visible = false; for (const G of guards) G.g.visible = false; for (const k in GDT) GDT[k].fm.visible = false; } return; }
+  if ((gdChkT -= dt) <= 0 || gdSt < 0 || !stations[gdSt].g.visible || S.pos.distanceTo(stations[gdSt].pos) > 6000) {   // which station is the patrol at (checked about once a second)
+    gdChkT = 1; let k = -1, kd = 6000; stations.forEach((st, i) => { if (!st.g.visible) return; const d = S.pos.distanceTo(st.pos); if (d < kd) { kd = d; k = i; } }); if (k !== gdSt) gdAssign(k); }
+  if (gdSt < 0) { gdDots.visible = false; for (const k in GDT) GDT[k].fm.visible = false; return; }
+  const st = stations[gdSt], R = gdRing(st); let nd = 0; for (const k in GDT) GDT[k].n = 0;
+  for (const G of guards) { if (!G.on) continue;
+    if (G.off > 0) { G.off -= dt; if (G.off > 0) continue;   // back from the station: it launches again from the far side, away from you
+      G.hp = G.hpMax; G.mode = 'patrol'; _gA.copy(st.pos).sub(S.pos).normalize(); G.pos.copy(st.pos).addScaledVector(_gA, R * 0.7); G.pos.y += G.hy; _gM.lookAt(_zero, _gA, Y); G.q.setFromRotationMatrix(_gM); G.speed = 40; }
+    if ((G.think -= dt) <= 0) { G.think = 0.35 + Math.random() * 0.15; gdThink(G, st); }
+    fwdOf(G.q, _gC); let want = _gA, wantSp = 75, turn = 1.2, aim = null, aimD = 0;
+    if (G.mode === 'fight' && G.tgt && G.tgt.active) { const e = G.tgt; aimD = G.pos.distanceTo(e.pos); _gA.copy(e.pos).addScaledVector(e.vel, aimD / 520).sub(G.pos).normalize(); aim = _gA;   // lead the pirate, like they lead you
+      wantSp = aimD > 900 ? 160 : aimD > 350 ? 110 : 80; turn = 1.5;
+      if (G.evadeT <= 0 && aimD < 150 && _gC.dot(_gA) > 0.2) { G.evadeDir.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).addScaledVector(_gA, -1.3).normalize(); G.evadeT = rnd(1.1, 1.7); } }
+    else if (G.mode === 'rock' && G.rock && G.rock.active) { const a = G.rock; _gA.set(a.x, a.y, a.z).sub(G.pos); aimD = _gA.length(); _gA.divideScalar(aimD || 1); aim = _gA;
+      wantSp = aimD > 600 ? 120 : aimD > 260 ? 70 : 25; turn = 1.3;
+      if (G.evadeT <= 0 && aimD < a.r + 70) { G.evadeDir.copy(_gA).negate().add(_gB.set(rnd(-0.6, 0.6), rnd(-0.6, 0.6), rnd(-0.6, 0.6))).normalize(); G.evadeT = 1.2; } }
+    else if (G.mode === 'home') { _gA.copy(st.pos).sub(G.pos); const d = _gA.length(); _gA.divideScalar(d || 1); wantSp = 130; if (d < R * 0.5) { G.off = rnd(18, 26); G.g.visible = false; continue; } }   // damaged: back inside for repairs
+    else { G.mode = 'patrol'; G.ang += dt * 0.045; _gB.set(st.pos.x + Math.cos(G.ang) * R, st.pos.y + G.hy, st.pos.z + Math.sin(G.ang) * R).sub(G.pos); const d = _gB.length(); _gA.copy(_gB).divideScalar(d || 1);   // patrol: a slow circuit round the station
+      if (d < 120) _gA.lerp(_gB.set(-Math.sin(G.ang), 0, Math.cos(G.ang)), 0.75).normalize(); wantSp = d > 400 ? 120 : 70; }
+    G.evadeT -= dt; if (G.evadeT > 0) { want = G.evadeDir; turn = 2.4; wantSp = 110; }
+    _gM.lookAt(_zero, want, Y); _gQ.setFromRotationMatrix(_gM); G.q.rotateTowards(_gQ, turn * dt); fwdOf(G.q, _gC);
+    G.speed = damp(G.speed, wantSp, 1.3, dt); G.vel.copy(_gC).multiplyScalar(G.speed); G.pos.addScaledVector(G.vel, dt);
+    // never through the station, a rock, your ship or each other
+    if (st.g.userData.solid) { if (stationPush(st, G.pos, 9)) G.speed *= 0.7; } else if (st.g.userData.hsolid) { if (humanPush(st, G.pos, 9)) G.speed *= 0.7; } else { _gB.copy(G.pos).sub(st.pos); const cr = 40 * ST_K * (st.v.citadel ? st.v.big : 1) + 10, d = _gB.length(); if (d < cr) G.pos.copy(st.pos).addScaledVector(_gB, cr / (d || 1)); }
+    for (let i = 0; i < AST_N; i++) { const a = asteroids[i]; if (!a.active) continue; const dx = G.pos.x - a.x, dy = G.pos.y - a.y, dz = G.pos.z - a.z, rr = a.r * 1.15 + 8, d2 = dx * dx + dy * dy + dz * dz; if (d2 < rr * rr) { const d = Math.sqrt(d2) || 1; G.pos.set(a.x + dx / d * rr, a.y + dy / d * rr, a.z + dz / d * rr); } }
+    _gB.copy(G.pos).sub(S.pos); { const d = _gB.length(); if (d < 40) G.pos.copy(S.pos).addScaledVector(_gB, 40 / (d || 1)); }
+    for (const o of guards) { if (o === G || !o.on || o.off > 0) continue; _gB.copy(G.pos).sub(o.pos); const d = _gB.length(); if (d < 32) G.pos.addScaledVector(_gB, (32 - d) / (d || 1) * 0.5); }
+    // guns: a short burst when the target is in front of the nose
+    G.fireT -= dt;
+    if (aim && G.evadeT <= 0 && G.fireT <= 0 && aimD < (G.mode === 'rock' ? 480 : 560) && _gC.dot(aim) > (G.mode === 'rock' ? 0.985 : 0.965)) { G.burst = 3; G.fireT = rnd(1.1, 1.9); }
+    if (G.burst > 0 && (G.burstT -= dt) <= 0) { G.burst--; G.burstT = 0.14; _gB.copy(_gC).add(_gS.set(rnd(-0.02, 0.02), rnd(-0.02, 0.02), rnd(-0.02, 0.02))).normalize(); gdFire(G, _gB); }
+    // drawing: the hull only when close enough to matter, a green dot further away
+    const cd = G.pos.distanceTo(camera.position); G.g.visible = cd < GD_LOD;
+    if (cd > 260) { gdPos[nd * 3] = G.pos.x; gdPos[nd * 3 + 1] = G.pos.y; gdPos[nd * 3 + 2] = G.pos.z; nd++; }
+    if (G.g.visible) { G.g.updateMatrixWorld(); const T = G.T, th = Math.min(1, G.speed / 110);
+      G.f.forEach((f, j) => { if (tAcc > f.tn || tAcc < f.tn - 1) { f.ft = 0.86 + Math.random() * 0.26; f.tn = tAcc + 0.04 + Math.random() * 0.09; } f.f += (f.ft - f.f) * Math.min(1, dt * 20);
+        const d = T.D[j], r = d.k / 3, len = r * 2.4 * (0.75 + 0.6 * th) * f.f, w = r * (1 + 0.1 * th) * (2 - f.f);
+        _gM.compose(_gB.set(d.x, d.y, d.z + 0.02 * d.k), _plQ, _gS.set(w, w, len)).premultiply(G.g.matrixWorld); T.fm.setMatrixAt(T.n++, _gM); }); } }
+  for (const k in GDT) { const T = GDT[k]; T.fm.count = T.n; T.fm.visible = T.n > 0; if (T.n) { T.fm.instanceMatrix.needsUpdate = true; T.fm.material.uniforms.uT.value = tAcc % 64; } }
+  gdGeo.setDrawRange(0, nd); gdDots.visible = nd > 0; if (nd) gdGeo.attributes.position.needsUpdate = true;
+  // now and then pirates raid the station while you are close: something for the patrol to do
+  if (S.pos.distanceTo(st.pos) < 3000 && activeEnemies() === 0 && (gdRaidT2 -= dt) <= 0) { gdRaidT2 = rnd(80, 140); const n = 1 + (Math.random() < 0.5 ? 1 : 0); _gB.set(rnd(-1, 1), rnd(-0.3, 0.3), rnd(-1, 1)).normalize();
+    for (let k = 0; k < n; k++) { _gA.copy(st.pos).addScaledVector(_gB, R + 1400).add(_gS.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(150)); spawnEnemy(_gA, Math.min(5, save.kills / 8 | 0)); } toast('PIRATES RAIDING THE STATION', 1.6); } }
+let gdRaidT2 = 45;
 
 // ---------- audio ----------
 let actx = null, eng = null, lastLaser = 0, lastBoom = 0;
@@ -2127,15 +2209,16 @@ function hitAsteroid(a, d) {   // any asteroid, any size, can be destroyed
   a.hp -= d; if (a.hp > 0) return;
   _b.set(a.x, a.y, a.z); breakRock(a); a.active = false; a.y = -99999; sparks(_b, 14, 14 + a.r, 0.7); for (let i = 0; i < 3; i++) smokePuff(_bq.set(_b.x + rnd(-1, 1) * a.r * 0.6, _b.y + rnd(-1, 1) * a.r * 0.6, _b.z + rnd(-1, 1) * a.r * 0.6)); /* rocks break silently (the user's choice) */ S.shake = Math.max(S.shake, Math.min(0.25, 40 / (_b.distanceTo(S.pos) + 40) * 0.3)); dropLoot(_b, 15, true, 1 + (a.r > 7 ? 1 : 0) + (a.r > 14 ? 2 : 0));
 }
-function damageEnemy(e, d, at) {
+function damageEnemy(e, d, at, ally) {
   if (!e || !e.g) { if (e && e.isAst && e.a && e.a.active) hitAsteroid(e.a, d); return; }   // a locked ROCK is not a pirate: hit the asteroid itself (this crashed the game when a missile reached a locked asteroid)
   if (!e.active) return;
-  crossHitT = 0.16;   // hit marker on the aim sight
+  if (!ally) crossHitT = 0.16;   // hit marker on the aim sight (not for the station guards' shots)
   if (e.shield > 0) { e.shield -= d; if (e.shield < 0) { e.hull += e.shield; e.shield = 0; } } else e.hull -= d;
   if (at) { sparks(at, 7, 18, 0.45); hitFlash(at, d > 40); }
   if (e.hull <= 0) {
-    fxUntil = Math.max(fxUntil, performance.now() + 6500); e.active = false; e.dying = 1; dyingList.push({ e, t: 0, dur: 1.1 + Math.random() * 0.5, pf: 0, rz: (Math.random() - 0.5) * 3, rx: (Math.random() - 0.5) * 2 }); S.shake = Math.max(S.shake, 0.5); dropLoot(e.pos, 22 + save.kills % 3 * 6, false, 3);
-    save.kills++; persist(); $('kills').textContent = save.kills; if (S.target === e) S.target = null;
+    fxUntil = Math.max(fxUntil, performance.now() + 6500); e.active = false; e.dying = 1; dyingList.push({ e, t: 0, dur: 1.1 + Math.random() * 0.5, pf: 0, rz: (Math.random() - 0.5) * 3, rx: (Math.random() - 0.5) * 2 }); if (!ally) S.shake = Math.max(S.shake, 0.5); dropLoot(e.pos, 22 + save.kills % 3 * 6, false, 3);
+    if (S.target === e) S.target = null; if (ally) return;   // a guard's kill: the loot still floats there for you, but it is not your kill
+    save.kills++; persist(); $('kills').textContent = save.kills;
     S.shake = Math.max(S.shake, 0.25);
     if (S.mission && S.mission.type === 'bounty') { S.mission.done++; updateMissionHud(); if (S.mission.done >= S.mission.n) completeMission(); }
   }
@@ -3491,9 +3574,10 @@ function frame(now) {
         _c.copy(S.pos).sub(_a); const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(), t = clamp(_c.dot(seg) / (sl || 1), 0, 1);
         _c.copy(_a).addScaledVector(seg, t).sub(S.pos); if (_c.lengthSq() < (HB_R + 0.6) ** 2) {   // near the ship: test the bolt's path against the hull balls
           for (let k = 0; k < HB.length; k++) { _c.copy(HBW[k]).sub(_a); const tk = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.copy(_a).addScaledVector(seg, tk).sub(HBW[k]); if (_c.lengthSq() < (HB[k].r + 0.6) ** 2) { b.life = 0; damagePlayer(b.dmg); break; } } }
+        if (b.life > 0) for (const G of guards) { if (!G.on || G.off > 0) continue; _c.copy(G.pos).sub(_a); const tk = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.copy(_a).addScaledVector(seg, tk).sub(G.pos); if (_c.lengthSq() < 64) { b.life = 0; damageGuard(G, b.dmg, b.pos); break; } }   // pirate shots hit the station guards too
       } else {
         let hit = false;
-        for (const e of enemies) { if (!e.active) continue; const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(); _c.copy(e.pos).sub(_a); const t = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.copy(_a).addScaledVector(seg, t).sub(e.pos); if (_c.lengthSq() < 42 * b.hr) { b.life = 0; damageEnemy(e, b.dmg, b.pos); if (b.orb) stormBurst(b.pos, e, b.dmg); hit = true; break; } }
+        for (const e of enemies) { if (!e.active) continue; const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(); _c.copy(e.pos).sub(_a); const t = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.copy(_a).addScaledVector(seg, t).sub(e.pos); if (_c.lengthSq() < 42 * b.hr) { b.life = 0; damageEnemy(e, b.dmg, b.pos, b.ally); if (b.orb) stormBurst(b.pos, e, b.dmg); hit = true; break; } }
         if (!hit) for (const m of mines) { if (!m.on) continue; _c.copy(m.pos).sub(b.pos); if (_c.lengthSq() < 36) { b.life = 0; mineBlast(m); if (b.orb) stormBurst(b.pos, null, b.dmg); hit = true; break; } }   // shoot a mine and it blows
         if (!hit) for (let j = 0; j < AST_N; j++) {
           const a = asteroids[j]; if (!a.active) continue; const seg = _d.copy(b.pos).sub(_a), sl = seg.lengthSq(); _c.set(a.x - _a.x, a.y - _a.y, a.z - _a.z); const t = clamp(_c.dot(seg) / (sl || 1), 0, 1); _c.addScaledVector(seg, -t); const rr = a.r * 1.13;   // nearest point of this frame's whole shot path, so fast shots can't skip through a rock
@@ -3525,21 +3609,23 @@ function frame(now) {
       if (!e.active) continue;
       _a.copy(S.pos).sub(e.pos); const dist = _a.length(); const dirTo = _b.copy(_a).divideScalar(dist || 1);
       if (dist > 6500) { e.active = false; e.g.visible = false; if (S.target === e) S.target = null; continue; }
+      if ((e.gtT = (e.gtT || 0) - dt) <= 0) { e.gtT = 0.5; const G = guardNear(e.pos, 900); e.gt = G && G.pos.distanceTo(e.pos) < dist * 0.75 ? G : null; }   // a station guard much closer than you: they turn on it
+      const tG = e.gt && e.gt.on && e.gt.off <= 0 ? e.gt : null, tP = tG ? tG.pos : S.pos, tV = tG ? tG.vel : S.vel; let td = dist; if (tG) { _a.copy(tP).sub(e.pos); td = _a.length(); dirTo.copy(_a).divideScalar(td || 1); }
       fwdOf(e.q, _c);
       let want = dirTo;
       // predicted aim point so they actually lead you
-      _d.copy(S.pos).addScaledVector(S.vel, dist / 500).sub(e.pos).normalize(); want = _d;
+      _d.copy(tP).addScaledVector(tV, td / 500).sub(e.pos).normalize(); want = _d;
       e.evadeT -= dt;
       if (e.evadeT > 0) want = e.evadeDir;
-      else if (dist < 170 + Math.max(0, e.speed * _c.dot(dirTo) - S.vel.dot(dirTo)) * 1.8 && _c.dot(dirTo) > 0.1) {   /* break off early enough for how fast you two are closing */ e.evadeDir.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).addScaledVector(dirTo, -1.4).normalize(); e.evadeT = rnd(1.2, 1.8); }   // too close: break off and swing away, then come round for another pass (they no longer fly through you)
+      else if (td < 170 + Math.max(0, e.speed * _c.dot(dirTo) - tV.dot(dirTo)) * 1.8 && _c.dot(dirTo) > 0.1) {   /* break off early enough for how fast you two are closing */ e.evadeDir.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).addScaledVector(dirTo, -1.4).normalize(); e.evadeT = rnd(1.2, 1.8); }   // too close: break off and swing away, then come round for another pass (they no longer fly through you)
       _m.lookAt(_zero, want, Y); _qb.setFromRotationMatrix(_m); e.q.rotateTowards(_qb, (e.evadeT > 0 ? 2.6 : 1.0) * dt);
       fwdOf(e.q, _c);
-      const wantSp = e.evadeT > 0 ? (dist < 160 ? 60 : 115) : dist > 1200 ? 170 : dist > 400 ? 105 : dist > 220 ? 85 : 60;   /* far away they close in fast */ e.speed = damp(e.speed, wantSp, 1.4, dt);
+      const wantSp = e.evadeT > 0 ? (td < 160 ? 60 : 115) : td > 1200 ? 170 : td > 400 ? 105 : td > 220 ? 85 : 60;   /* far away they close in fast */ e.speed = damp(e.speed, wantSp, 1.4, dt);
       e.vel.copy(_c).multiplyScalar(e.speed); e.pos.addScaledVector(e.vel, dt);
       { const dx = e.pos.x - S.pos.x, dy = e.pos.y - S.pos.y, dz = e.pos.z - S.pos.z, d2 = dx * dx + dy * dy + dz * dz; if (d2 < 45 * 45) { const d = Math.sqrt(d2) || 1, k = 45 / d; e.pos.set(S.pos.x + dx * k, S.pos.y + dy * k, S.pos.z + dz * k); } }   // a solid bubble round your ship: a pirate can never pass through it
       for (const st of stations) if (st.g.visible && stationPush(st, e.pos, 6)) e.speed *= 0.7;   /* pirates can't fly through a station either */
       e.fireT -= dt;
-      if (dist < 420 && e.evadeT <= 0 && _c.dot(dirTo) > 0.965 && e.fireT <= 0) {
+      if (td < 420 && e.evadeT <= 0 && _c.dot(dirTo) > 0.965 && e.fireT <= 0) {
         e.burst = 3; e.fireT = rnd(1.4, 2.4);
       }
       if (e.burst > 0 && (e.burstT = (e.burstT || 0) - dt) <= 0) {
@@ -3573,7 +3659,7 @@ function frame(now) {
     updateSpawns();
   } else { S.speed = damp(S.speed, 0, 3, dt); S.boosting = false; if (S.mode === 'wreck') S.pos.addScaledVector(fwd, S.speed * dt); }
 
-  updateFx(dt);
+  updateFx(dt); updateGuards(dt);
 
   if (S.mode === 'dockin') updateDockIn(dt); else if (S.mode === 'warp') updateWarp(dt);
   updateGates(dt);
