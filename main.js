@@ -857,9 +857,8 @@ new GLTFLoader().load('asteroids.glb?v=2', (gl) => {
   const R = {}; gl.scene.traverse((o) => { if (o.isMesh) R[o.name] = o; });
   ['rock0', 'rock1', 'rock2'].forEach((nm, s) => { const src = R[nm], m = astMeshes[s]; if (!src || !m) return;
     const g = src.geometry; g.scale(1.12, 1.12, 1.12); g.computeBoundingSphere();
-    const sm = src.material, mat = new THREE.MeshStandardMaterial({ map: sm.map, normalMap: sm.normalMap, roughness: 0.92, metalness: 0.04, emissive: 0x2a2520, emissiveMap: sm.map });
-    mat.color.setScalar(2.1);   // the scanned rock picture is mid-grey: lift it so it reads like the other asteroids (the per-rock tint still varies it)
-    if (mat.normalMap) mat.normalScale.set(1.2, 1.2);
+    const sm = src.material, mat = new THREE.MeshStandardMaterial({ color: 0xffffff, normalMap: sm.normalMap, roughness: 0.93, metalness: 0.05, emissive: 0x0e0b08 });
+         mat.color.setScalar(0.92); mat.normalScale.set(0.9, 0.9); rockShade(mat);   // real rock shape + the game's own craters and pits (same look as the old asteroids)
     m.geometry.dispose(); m.material.dispose(); m.geometry = g; m.material = mat;
          { /* hit shape: how far the rock surface reaches in each direction (measured once, used for shots, missiles and the ship) */
            const T = new Float32Array(AH * AW), rc = new THREE.Raycaster(), hm = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), o = new THREE.Vector3(), dv = new THREE.Vector3();
