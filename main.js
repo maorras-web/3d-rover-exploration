@@ -590,21 +590,25 @@ const FLAME3D = {"p":[500,0,0,404,294,0,154,476,0,-154,476,0,-404,294,0,-500,0,0
 function flameMesh(col, n) { const F = FLAME3D, g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(F.p.map(v => v / 1000), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(F.n.map(v => v / 100), 3)); g.setAttribute('fc', new THREE.Float32BufferAttribute(F.c.map(v => v / 1000), 3)); g.setIndex(F.i);
   const m = new THREE.ShaderMaterial({ uniforms: { uCol: { value: new THREE.Color(col) }, uT: { value: 0 }, uBo: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, fog: false,
-    vertexShader: 'attribute vec3 fc; varying vec3 vF; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vEnd; void main() { vF = fc; vP = position; vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vV = -mv.xyz; vN = normalMatrix * mat3(instanceMatrix) * normal; vEnd = abs(dot(normalize(normalMatrix * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0)), normalize(vV))); gl_Position = projectionMatrix * mv; }',   // vEnd: 1 when the flame is seen straight down its length (from the chase camera)
-    fragmentShader: `uniform vec3 uCol; uniform float uT, uBo; varying vec3 vF; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vEnd;
+    vertexShader: 'attribute vec3 fc; varying vec3 vF; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vEnd, vS; void main() { vF = fc; vP = position; vS = float(gl_InstanceID) * 17.3; vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vV = -mv.xyz; vN = normalMatrix * mat3(instanceMatrix) * normal; vEnd = abs(dot(normalize(normalMatrix * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0)), normalize(vV))); gl_Position = projectionMatrix * mv; }',   // vEnd: 1 when the flame is seen straight down its length (from the chase camera); vS: each nozzle burns out of step with the others
+    fragmentShader: `uniform vec3 uCol; uniform float uT, uBo; varying vec3 vF; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vEnd, vS;
       float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
-      void main() { float e = pow(abs(dot(normalize(vN), normalize(vV))), 1.2), t = clamp(vF.z, 0.0, 1.0), ang = atan(vP.y, vP.x) * 1.59;   // soft edges: the shell fades where it is seen side-on
-        float tb = n2(vec2(ang, vP.z * 2.2 - uT * 9.0)) * 0.6 + n2(vec2(ang * 2.0 + 3.0, vP.z * 4.5 - uT * 14.0)) * 0.4;   // two layers of turbulence streaming out of the nozzle
-        float st = n2(vec2(ang * 3.0 + 7.0, vP.z * 0.9 - uT * 18.0));   // long thin streaks racing down the plume
+      void main() { float e = pow(abs(dot(normalize(vN), normalize(vV))), 1.2), t = clamp(vF.z, 0.0, 1.0), ang = atan(vP.y, vP.x) * 1.59, z = vP.z;   // soft edges: the shell fades where it is seen side-on
+        float tb = n2(vec2(ang + vS, z * 2.2 - uT * 9.0)) * 0.6 + n2(vec2(ang * 2.0 + 3.0, z * 4.5 - uT * 14.0 + vS)) * 0.4;   // two layers of turbulence streaming out of the nozzle
+        float tw = n2(vec2(ang + tb * 1.5, z * 1.3 - uT * 6.0));   // slow twisting swirl, bent by the turbulence
+        float st = n2(vec2(ang * 3.0 + 7.0 + tw * 2.0, z * 0.9 - uT * 18.0));   // long thin streaks racing down the plume
+        float pw = n2(vec2(vS + floor(ang * 0.5), z * 1.7 - uT * 21.0)), pu = 0.7 + 0.75 * smoothstep(0.4, 0.85, pw);   // uneven surges of thrust that travel out of the nozzle
         float o = 1.0 - smoothstep(0.2, 0.6, vF.y);   // 1 on the outer plume, 0 on the hot core
-        float a = vF.x * e * (0.8 + 0.25 * uBo) * (1.0 - 0.45 * vEnd * vEnd) * mix(1.0, 0.55 + 0.9 * tb, (1.0 - vF.y) * smoothstep(0.03, 0.25, t));
-        a *= mix(1.0, 0.6 + 0.8 * st, o * smoothstep(0.05, 0.3, t)) * (0.94 + 0.06 * sin(uT * 47.0 + vP.z * 3.0));   // streaks + a fast engine flicker
-        a *= smoothstep(0.0, 0.35, (1.0 - t) * 1.6 - (tb - 0.5) * 0.5);   // the tip frays into ragged wisps instead of ending in a smooth point
-        vec3 hot = mix(vec3(1.0, 0.93, 0.8), vec3(0.88, 0.95, 1.0), smoothstep(0.6, 0.9, vF.y)), col = mix(uCol, hot, uBo * 0.3), c = mix(hot, col, smoothstep(0.0, 0.22, t));   // a blue-white core, the ship's colour in the plume, deeper at the tip
-        c = mix(c, col * col * 0.9, smoothstep(0.35, 0.9, t)); c = mix(c, hot, vF.y * 0.75 * (1.0 - t)); c = mix(c, col * 1.3, o * 0.35 * smoothstep(0.0, 0.15, t));   // the outer plume keeps its colour all the way to the nozzle
-        c += hot * a * a * (0.25 + 0.35 * vF.y);   // only the dense core burns out to white
-        gl_FragColor = vec4(c * a, 1.0); }` });
+        float a = vF.x * e * (0.8 + 0.1 * uBo - 0.3 * uBo * vF.y) * (1.0 - 0.45 * vEnd * vEnd) * mix(1.0, 0.45 + 1.1 * tb, (1.0 - vF.y) * smoothstep(0.03, 0.25, t));
+        a *= mix(1.0, 0.5 + 1.0 * st, o * smoothstep(0.05, 0.3, t)) * mix(1.0, pu, smoothstep(0.02, 0.15, t)) * (0.85 + 0.3 * tw);
+        a *= smoothstep(0.0, 0.35, (1.0 - t) * 1.6 - (tb - 0.5) * 0.7 - (tw - 0.5) * 0.4);   // the tip frays into ragged, shifting wisps
+        vec3 hot = mix(vec3(1.0, 0.93, 0.8), vec3(0.88, 0.95, 1.0), smoothstep(0.6, 0.9, vF.y)), col = mix(uCol, hot, uBo * 0.12), c = mix(hot, col, max(o * 0.65, smoothstep(0.0, 0.22 - 0.1 * uBo * (1.0 - vF.y), t)));   // a blue-white core, the ship's colour in the plume, deeper at the tip
+        c = mix(c, col * col * 0.9, smoothstep(0.35, 0.9, t) * (1.3 - pu * 0.5)); c = mix(c, hot, vF.y * 0.75 * (1.0 - t)); c = mix(c, col * 1.3, o * 0.35 * smoothstep(0.0, 0.15, t));   // the outer plume keeps its colour; a surge carries heat further out
+        c = mix(c, col * 1.6 + 0.15, o * (1.0 - e) * 0.5);   // a saturated coloured rim round the plume
+        float em = smoothstep(0.88, 0.98, n2(vec2(ang * 5.0 + vS, z * 7.0 - uT * 32.0))) * o * smoothstep(0.12, 0.35, t) * (1.0 - t);   // hot embers flicking down the plume
+        c += hot * a * a * (0.25 + 0.35 * vF.y) * (1.0 - 0.5 * uBo); a += em * 0.9 * vF.x * (0.6 + 0.4 * e);   // only the dense core burns out to white
+        gl_FragColor = vec4(c * a + hot * em * 0.5 * vF.x, 1.0); }` });
   const im = new THREE.InstancedMesh(g, m, n); im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return im; }
 const _plQ = new THREE.Quaternion();   // scratch values for the flame instances
 const QH = {}, Q_SC = { 2: 1.7, 3: 1.15, 4: 2.05, 5: 1.1, 6: 1.1, 7: 1, 8: 1, 9: 1 }, Q_UP = 0.5, Q_FW = { 2: -0.5, 3: -0.5, 4: -0.5, 5: -0.5, 6: -0.5, 7: -1.45, 8: -2.18, 9: -1.17 }; let MSL = null;
@@ -614,10 +618,10 @@ function qHull(i) { const r = QSHIP.build(QS_DATA[SHIPS[i].q]), s = Q_SC[i], F =
   return { g: r.g, glow: r.glow, muz: [0, 1, 2, 3].map(k => mz[k % mz.length].slice()), msl: r.msl.map(T), noz: r.noz.map(n => { const p = T(n); return [p[0], p[1], p[2], n[3] * s]; }) }; }
 function qAttach(i) { const R = qHull(i); shipBody.add(R.g);
   const c = new THREE.Color(R.glow), W = new THREE.Color(1, 1, 1), mix = (k) => c.clone().lerp(W, k).getHex();
-  R.cols = [[c.getHex(), mix(0.3)], [mix(0.35), mix(0.6)], [mix(0.8), 0xffffff]]; R.gcol = [[c.getHex(), mix(0.35)], [mix(0.75), 0xffffff]];   // cruise / boost: the ship's own light colour, whiter and hotter on boost
+  R.cols = [[c.getHex(), mix(0.3)], [mix(0.35), mix(0.6)], [mix(0.8), 0xffffff]]; R.gcol = [[c.getHex(), mix(0.3)], [mix(0.5), mix(0.75)]];   // cruise / boost: the ship's own light colour, whiter and hotter on boost
   const N = R.noz.length, gm = (cc, o) => new THREE.MeshBasicMaterial({ map: glowTex, color: cc, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false });
   const iq = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, N); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shipBody.add(m); return m; };
-  R.fl = [iq(new THREE.PlaneGeometry(1, 1), gm(R.gcol[0][0], 0.32)), iq(new THREE.PlaneGeometry(1, 1), gm(R.gcol[1][0], 0.6))];
+  R.fl = [iq(new THREE.PlaneGeometry(1, 1), gm(R.gcol[0][0], 0.32)), iq(new THREE.PlaneGeometry(1, 1), gm(R.gcol[1][0], 0.45))];
   R.cones = [flameMesh(R.glow, N)]; shipBody.add(R.cones[0]);   // the Blender flame, one instance per nozzle
   R.D = R.noz.map(([x, y, z, r]) => ({ x, y, z, k: r * 3, ph: x * 2.3 + y * 5 })); QH[i] = R; }
 // weak phones: only the ship being flown is kept built; a workshop hull you just left is taken apart and its memory freed (rebuilt in a moment if you fly it again)
@@ -630,8 +634,9 @@ function qFlames(R, th, bo, flick) { const [gO, gC] = R.fl, bi = bo ? 1 : 0; _nh
   gO.instanceMatrix.needsUpdate = gC.instanceMatrix.needsUpdate = true; gO.material.color.setHex(R.gcol[0][bi]); gC.material.color.setHex(R.gcol[1][bi]);
   const fOn = th > 0.04 || bo > 0;
   const fm = R.cones[0]; fm.visible = fm.visible && fOn; if (!fm.visible) return;
-  const U = fm.material.uniforms; U.uT.value = tAcc % 64; U.uBo.value = bo;   // time wrapped so the turbulence stays exact on low-precision phone GPUs
-  R.D.forEach((d, i) => { const fk = 0.9 + 0.1 * Math.sin(tAcc * 38 + d.ph) + 0.05 * Math.sin(tAcc * 91 + d.ph * 3), r = d.k / 3,
+  const U = fm.material.uniforms; U.uT.value = tAcc % 64; U.uBo.value = bo; const fdt = Math.max(0, Math.min(0.05, tAcc - (R.lt || tAcc))); R.lt = tAcc;   // time wrapped so the turbulence stays exact on low-precision phone GPUs
+  R.D.forEach((d, i) => { if (!d.f) { d.f = 1; d.ft = 1; d.tn = 0; } if (tAcc > d.tn || tAcc < d.tn - 1) { d.ft = 0.86 + Math.random() * 0.24 + (Math.random() < 0.12 ? 0.12 : 0); d.tn = tAcc + 0.035 + Math.random() * 0.09; }   // each nozzle sputters on its own: a new random thrust level every few frames, now and then a surge
+    d.f += (d.ft - d.f) * Math.min(1, fdt * 22); const fk = d.f + 0.025 * Math.sin(tAcc * 91 + d.ph), r = d.k / 3,
       len = r * 2.4 * (0.7 + 0.6 * th + 1.0 * bo) * fk, w = r * (0.95 + 0.1 * th + 0.2 * bo) * (2 - fk);   // flickers a little: longer = a touch thinner
     fm.setMatrixAt(i, _nhM.compose(_nhP.set(d.x, d.y, d.z + 0.02 * d.k), _plQ, _nhS.set(w, w, len))); });
   fm.instanceMatrix.needsUpdate = true; }   // no flame when stopped (only the lit nozzles), longer with speed, much longer on boost
@@ -3728,7 +3733,7 @@ function frame(now) {
   if (!save.tips && flying) { tipT += dt; const k = Math.floor(tipT / 4.2); if (k !== tipK) { tipK = k; if (k >= TIPS.length) { tipEl.style.opacity = '0'; save.tips = 1; persist(); } else { tipEl.textContent = TIPS[k]; tipEl.style.opacity = '1'; } } if (tipK < TIPS.length && tipT - tipK * 4.2 > 3.5) tipEl.style.opacity = '0'; } else if (tipK >= 0 && !flying && tipEl.style.opacity !== '0') tipEl.style.opacity = '0';   // first flight only: short control hints, one at a time (the clock runs only while flying)
   updateAudio(); updateMusic(dt);
   { camera.updateMatrixWorld(); stnSunV.value.copy(sun.position).normalize().transformDirection(camera.matrixWorldInverse);   // sun shading and engine glows use THIS frame's camera (no one-frame lag in turns)
-    if (save.ship >= 2 && QH[save.ship] && S.mode !== 'dock') qFlames(QH[save.ship], Math.min(1, S.speed / 90), S.boosting ? 1 : 0, 0.9 + Math.sin(tAcc * 50) * 0.1); }
+    if (save.ship >= 2 && QH[save.ship] && S.mode !== 'dock') qFlames(QH[save.ship], Math.min(1, S.speed / 90), S.boosting ? 1 : 0, 0.92 + ((QH[save.ship].D[0].f || 1) - 1) * 0.8); }
   if (WFX.on && S.mode !== 'warp') WFX.on = false;
   wfxLight(WFX.on && WFX.lab > 0.78);
   if (WFX.on && WFX.lab >= 0.8) {   // inside: the 3D tube + the ship only, through the normal pipeline (glow, grade); the world is not drawn. the flashes go on top
